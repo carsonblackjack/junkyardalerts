@@ -112,6 +112,16 @@ def initialize_database():
             except sqlite3.OperationalError:
                 pass  # already has the column
 
+    # How many complete yard checks in a row have NOT seen this vehicle.
+    # Reset to 0 whenever it shows up; see reconcile_yard().
+    if USING_POSTGRES:
+        cursor.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS missed_runs INTEGER NOT NULL DEFAULT 0")
+    else:
+        try:
+            cursor.execute("ALTER TABLE vehicles ADD COLUMN missed_runs INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # already has the column
+
     # Backfill an unsubscribe token for any user who doesn't have one yet
     # (existing accounts from before this feature). Generated one at a
     # time - 256 bits of randomness each, so a DB-level UNIQUE constraint
@@ -162,6 +172,16 @@ def initialize_database():
             last_synced_at TEXT NOT NULL
         )
     """)
+
+    # How many vehicles the yard's website listed at its last clean check.
+    # reconcile_yard() uses it to notice when a check looks suspiciously small.
+    if USING_POSTGRES:
+        cursor.execute("ALTER TABLE yard_sync ADD COLUMN IF NOT EXISTS live_count INTEGER")
+    else:
+        try:
+            cursor.execute("ALTER TABLE yard_sync ADD COLUMN live_count INTEGER")
+        except sqlite3.OperationalError:
+            pass  # already has the column
 
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS search_log (
@@ -261,6 +281,68 @@ def save_vehicle(year, make, model, row_location, yard, date_found):
     conn.close()
 
     return is_new
+
+
+def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
+    """Compare what we have stored for a yard against what its website just
+    showed, so cars that left the yard stop showing up here.
+
+    `seen_keys` is a set of (year, make, model, row) for everything the yard's
+    site listed in a complete, error-free check. A stored vehicle that was
+    seen gets its miss count reset; one that wasn't gets +1. Only after it's
+    missed `max_missed` complete checks in a row is it deleted, so one flaky
+    page load can't wipe real inventory.
+
+    Safety net: if this check listed fewer than `min_live_fraction` of what
+    the previous clean check listed, the site probably broke or changed, so
+    nothing is touched.
+
+    Returns {"removed": int, "missing": int, "blocked": bool}."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT live_count FROM yard_sync WHERE yard = ?"), (yard,))
+    row = cursor.fetchone()
+    previous_live = row[0] if row and row[0] else None
+
+    cursor.execute(_q(
+        "SELECT id, year, make, model, row_location, missed_runs FROM vehicles WHERE yard = ?"
+    ), (yard,))
+    stored = cursor.fetchall()
+
+    seen_reset, still_missing, to_remove = [], [], []
+    for vehicle_id, year, make, model, row_location, missed in stored:
+        if (year, make, model, row_location) in seen_keys:
+            if missed:
+                seen_reset.append((vehicle_id,))
+        elif missed + 1 >= max_missed:
+            to_remove.append(vehicle_id)
+        else:
+            still_missing.append((vehicle_id,))
+
+    missing = len(to_remove) + len(still_missing)
+
+    if previous_live and len(seen_keys) < min_live_fraction * previous_live:
+        conn.close()
+        return {"removed": 0, "missing": missing, "blocked": True}
+
+    cursor.executemany(_q("UPDATE vehicles SET missed_runs = 0 WHERE id = ?"), seen_reset)
+    cursor.executemany(_q("UPDATE vehicles SET missed_runs = missed_runs + 1 WHERE id = ?"), still_missing)
+
+    # Spotted marks point at vehicle ids, so clear those first.
+    gone = [(vehicle_id,) for vehicle_id in to_remove]
+    cursor.executemany(_q("DELETE FROM spotted WHERE vehicle_id = ?"), gone)
+    cursor.executemany(_q("DELETE FROM vehicles WHERE id = ?"), gone)
+
+    cursor.execute(_q("""
+        INSERT INTO yard_sync (yard, last_synced_at, live_count) VALUES (?, ?, ?)
+        ON CONFLICT (yard) DO UPDATE SET live_count = excluded.live_count
+    """), (yard, datetime.now(timezone.utc).isoformat(), len(seen_keys)))
+
+    conn.commit()
+    conn.close()
+
+    return {"removed": len(to_remove), "missing": missing, "blocked": False}
 
 
 def create_user(email, password_hash, created_at, first_name=""):

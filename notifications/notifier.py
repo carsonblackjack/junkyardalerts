@@ -253,6 +253,19 @@ def render_resync_report_html(stats):
 </p>
 """
 
+    cleanup_note = ""
+    removed = sum(stats.get("removed_by_yard", {}).values())
+    if removed:
+        cleanup_note += f"""<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.6; color:#4a4f56;">
+  Removed {removed:,} vehicle{'s' if removed != 1 else ''} that {'are' if removed != 1 else 'is'} no longer in the yards.
+</p>
+"""
+    if stats.get("prune_blocked"):
+        cleanup_note += f"""<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:1.6; color:#b6522a;">
+  Old vehicles were not cleared at {', '.join(stats['prune_blocked'])}: the yard listed far fewer vehicles than last time, so the site may have changed. Worth a look.
+</p>
+"""
+
     where = f"at {stats['yard_names'][0]}" if stats["yards_checked"] == 1 else f"across {stats['yards_checked']} yards"
 
     body = f"""\
@@ -260,6 +273,7 @@ def render_resync_report_html(stats):
   Checked {stats['total_count']:,} vehicles {where} in {minutes:.1f} minutes. {stats['new_count']:,} new. {stats['emails_sent']} alert email{'s' if stats['emails_sent'] != 1 else ''} sent to users.
 </p>
 {new_block}
+{cleanup_note}
 {skipped_note}
 """
     return _email_shell("Resync Complete", body, "Open Admin Panel", f"{WEBSITE_URL}/admin", signed=False)

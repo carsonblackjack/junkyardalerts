@@ -51,6 +51,11 @@ def _run(admin_email, yards, scope):
             f"in {stats['seconds'] / 60:.1f} minutes. {stats['new_count']:,} new, "
             f"{stats['emails_sent']} alert email(s) sent to users."
         )
+        removed = sum(stats["removed_by_yard"].values())
+        if removed:
+            body += f"\n{removed:,} vehicle(s) no longer in the yards were removed."
+        if stats["prune_blocked"]:
+            body += "\nOld vehicles were NOT cleared at: " + ", ".join(stats["prune_blocked"]) + " (the yard listed far fewer vehicles than last time)."
         if stats["skipped_makes"]:
             body += f"\n{stats['skipped_makes']} make search(es) failed and were skipped - worth checking the logs."
         send_email(

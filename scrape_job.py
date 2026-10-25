@@ -8,6 +8,7 @@ from database.database import (
     get_users_for_notifications,
     get_watchlist,
     initialize_database,
+    reconcile_yard,
     save_vehicle,
     update_yard_sync,
 )
@@ -74,9 +75,14 @@ def run_scrape(send_summary=False, yards=None):
     new_count = 0
     skipped_makes = 0
     new_vehicles = []
+    removed_by_yard = {}
+    prune_blocked = []
 
     for yard in yards:
         print(f"\n=== {yard['name']} ===")
+
+        yard_skipped = 0
+        yard_seen = set()
 
         for make in yard["makes"]:
             print(f"Checking {make}...")
@@ -86,10 +92,12 @@ def run_scrape(send_summary=False, yards=None):
             except Exception as e:
                 print(f"  Skipped {make}, something went wrong: {e}")
                 skipped_makes += 1
+                yard_skipped += 1
                 continue
 
             for vehicle in vehicles:
                 total_count += 1
+                yard_seen.add((vehicle["year"], vehicle["make"], vehicle["model"], vehicle["row"]))
 
                 is_new = save_vehicle(
                     year=vehicle["year"],
@@ -116,6 +124,20 @@ def run_scrape(send_summary=False, yards=None):
                     )
 
             time.sleep(1)  # wait a bit between checks so we don't hammer their site
+
+        # Drop cars that have left the yard. Only trusted after a clean check:
+        # if any make failed or nothing came back, we can't tell "gone" from
+        # "the site hiccuped", so we leave the stored inventory alone.
+        if yard_skipped == 0 and yard_seen:
+            result = reconcile_yard(yard["name"], yard_seen)
+            if result["blocked"]:
+                prune_blocked.append(yard["name"])
+                print("  Not clearing anything: the yard listed far fewer vehicles than last time, so the site may have changed.")
+            elif result["removed"]:
+                removed_by_yard[yard["name"]] = result["removed"]
+                print(f"  Removed {result['removed']} vehicles no longer in the yard.")
+        else:
+            print("  Skipped clearing out old vehicles (the check wasn't clean).")
 
         update_yard_sync(yard["name"], datetime.now(timezone.utc).isoformat())
 
@@ -202,6 +224,8 @@ def run_scrape(send_summary=False, yards=None):
         "new_count": new_count,
         "skipped_makes": skipped_makes,
         "new_by_yard": new_by_yard,
+        "removed_by_yard": removed_by_yard,
+        "prune_blocked": prune_blocked,
         "emails_sent": emails_sent,
         "yards_checked": len(yards),
         "yard_names": [yard["name"] for yard in yards],
