@@ -348,6 +348,31 @@ tr:hover td {
     margin: 14px 0 0;
 }
 
+.result-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 14px;
+}
+.result-bar .result-count {
+    margin: 0;
+}
+.export-link {
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    padding: 8px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--text);
+}
+.export-link:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
 .pagination {
     display: flex;
     align-items: center;

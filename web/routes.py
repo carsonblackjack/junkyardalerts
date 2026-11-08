@@ -1,9 +1,11 @@
+import csv
+import io
 import os
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.database import (
@@ -452,29 +454,33 @@ def account_delete():
 EXPLORE_PAGE_SIZE = 50
 
 
-@routes.route("/explore")
-@login_required
-def explore():
-    user_id = session["user_id"]
+def load_explore_page(user_id):
+    """Read the Explore filters and page number from the URL and fetch that
+    page of vehicles. Shared by the Explore page and its CSV export, so the
+    export is always exactly the page on screen."""
+    filters = {
+        "yard": request.args.get("yard", ""),
+        "make": request.args.get("make", "").strip().upper(),
+        "model": request.args.get("model", "").strip().upper(),
+        "year_from": request.args.get("year_from", "").strip(),
+        "year_to": request.args.get("year_to", "").strip(),
+    }
 
-    yard = request.args.get("yard", "")
-    make = request.args.get("make", "").strip().upper()
-    model = request.args.get("model", "").strip().upper()
-    year_from = request.args.get("year_from", "").strip()
-    year_to = request.args.get("year_to", "").strip()
-
-    page = max(request.args.get("page", 1, type=int), 1)
-    offset = (page - 1) * EXPLORE_PAGE_SIZE
-
-    total_count = get_explore_vehicle_count(yard=yard, make=make, model=model, year_from=year_from, year_to=year_to)
+    total_count = get_explore_vehicle_count(**filters)
     total_pages = max((total_count + EXPLORE_PAGE_SIZE - 1) // EXPLORE_PAGE_SIZE, 1)
-    page = min(page, total_pages)
+    page = min(max(request.args.get("page", 1, type=int), 1), total_pages)
     offset = (page - 1) * EXPLORE_PAGE_SIZE
 
     vehicles = get_explore_vehicles(
-        user_id, spotted_cutoff(), yard=yard, make=make, model=model, year_from=year_from, year_to=year_to,
-        limit=EXPLORE_PAGE_SIZE, offset=offset,
+        user_id, spotted_cutoff(), **filters, limit=EXPLORE_PAGE_SIZE, offset=offset,
     )
+    return filters, page, offset, total_count, total_pages, vehicles
+
+
+@routes.route("/explore")
+@login_required
+def explore():
+    filters, page, offset, total_count, total_pages, vehicles = load_explore_page(session["user_id"])
 
     return render_template(
         "explore.html",
@@ -483,16 +489,47 @@ def explore():
         yards=get_distinct_yards(),
         makes=ALL_MAKES,
         years=get_distinct_years(),
-        selected_yard=yard,
-        selected_make=make,
-        selected_model=model,
-        selected_year_from=year_from,
-        selected_year_to=year_to,
+        selected_yard=filters["yard"],
+        selected_make=filters["make"],
+        selected_model=filters["model"],
+        selected_year_from=filters["year_from"],
+        selected_year_to=filters["year_to"],
         page=page,
         total_pages=total_pages,
         total_count=total_count,
         range_start=offset + 1 if total_count else 0,
         range_end=min(offset + EXPLORE_PAGE_SIZE, total_count),
+    )
+
+
+def csv_safe(value):
+    """Stop a scraped value like "=SUM(...)" from being run as a formula when
+    the CSV is opened in Excel or Sheets."""
+    text = str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+@routes.route("/explore/export")
+@login_required
+def explore_export():
+    """Download the vehicles on the current Explore page as a CSV, with blank
+    To Pull and Notes columns ready for a pull list."""
+    filters, page, offset, total_count, total_pages, vehicles = load_explore_page(session["user_id"])
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["To Pull", "Year", "Make", "Model", "Row", "Yard", "Date Found", "Spotted", "Notes"])
+    for vehicle_id, year, make, model, row_location, yard, date_found, is_spotted in vehicles:
+        writer.writerow([
+            "", csv_safe(year), csv_safe(make), csv_safe(model), csv_safe(row_location), csv_safe(yard),
+            date_found, "Yes" if is_spotted else "", "",
+        ])
+
+    filename = f"yardwatch-explore-page-{page}-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.csv"
+    return Response(
+        "\ufeff" + out.getvalue(),  # BOM so Excel reads it as UTF-8
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

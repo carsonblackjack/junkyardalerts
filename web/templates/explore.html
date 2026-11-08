@@ -48,7 +48,11 @@
 </form>
 
 {% if vehicles %}
-    <p class="result-count">Showing {{ range_start }}&ndash;{{ range_end }} of {{ total_count }}</p>
+    {% set filter_args = {'yard': selected_yard, 'make': selected_make, 'model': selected_model, 'year_from': selected_year_from, 'year_to': selected_year_to} %}
+    <div class="result-bar">
+        <p class="result-count">Showing {{ range_start }}&ndash;{{ range_end }} of {{ total_count }}</p>
+        <a class="export-link" href="{{ url_for('routes.explore_export', page=page, **filter_args) }}" download>Export this page (CSV)</a>
+    </div>
     <table>
         <thead>
             <tr>
@@ -79,7 +83,6 @@
     </table>
 
     {% if total_pages > 1 %}
-        {% set filter_args = {'yard': selected_yard, 'make': selected_make, 'model': selected_model, 'year_from': selected_year_from, 'year_to': selected_year_to} %}
         <nav class="pagination">
             {% if page > 1 %}
                 <a href="{{ url_for('routes.explore', page=page-1, **filter_args) }}">&larr; Previous</a>
