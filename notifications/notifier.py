@@ -135,12 +135,14 @@ def _vehicle_table_html(vehicles):
     header = """
 <tr>
   <th align="left" style="padding:0 0 8px; border-bottom:2px solid #23262a; font-family:'Courier New',Courier,monospace; font-size:10px; letter-spacing:0.08em; text-transform:uppercase; color:#6e737b; font-weight:normal;">Vehicle</th>
+  <th align="right" style="padding:0 0 8px; border-bottom:2px solid #23262a; font-family:'Courier New',Courier,monospace; font-size:10px; letter-spacing:0.08em; text-transform:uppercase; color:#6e737b; font-weight:normal; padding-right:18px;">Row</th>
   <th align="right" style="padding:0 0 8px; border-bottom:2px solid #23262a; font-family:'Courier New',Courier,monospace; font-size:10px; letter-spacing:0.08em; text-transform:uppercase; color:#6e737b; font-weight:normal;">Yard</th>
 </tr>
 """
     rows = "".join(f"""
 <tr>
   <td style="padding:9px 0; border-bottom:1px solid #e4e0d7; font-family:Arial,Helvetica,sans-serif; font-size:13px; font-weight:bold; color:#23262a;">{v['year']} {v['make']} {v['model']}</td>
+  <td style="padding:9px 18px 9px 0; border-bottom:1px solid #e4e0d7; font-family:'Courier New',Courier,monospace; font-size:12px; font-weight:bold; color:#23262a; text-align:right; white-space:nowrap;">{v['row']}</td>
   <td style="padding:9px 0; border-bottom:1px solid #e4e0d7; font-family:'Courier New',Courier,monospace; font-size:12px; color:#6e737b; text-align:right;">{v['yard']}</td>
 </tr>
 """ for v in vehicles)
