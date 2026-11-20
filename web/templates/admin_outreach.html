@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}YardWatch | Outreach{% endblock %}
+{% block content %}
+<h2>Outreach</h2>
+<p>Pick a car and an area. YardWatch counts how many are in those yards right now and emails people who haven't signed up, with a sign-up link that adds the car to their watchlist. Always preview first, and send yourself a test.</p>
+
+{% if not mailing_address_set %}
+    <ul class="flashes"><li>Set the <code>MAILING_ADDRESS</code> environment variable before sending. Marketing emails are legally required to include a real postal address, so sending is blocked until it's set. Test sends still work.</li></ul>
+{% endif %}
+
+<form method="post" action="{{ url_for('routes.admin_outreach') }}" class="outreach-form">
+    <label>Year From (optional)
+        <select name="year_from" id="year-from-select">
+            <option value="">No limit</option>
+            {% for year in years %}
+                <option value="{{ year }}" {% if plan and plan.year_from == year %}selected{% endif %}>{{ year }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Year To (optional)
+        <select name="year_to" id="year-to-select">
+            <option value="">No limit</option>
+            {% for year in years %}
+                <option value="{{ year }}" {% if plan and plan.year_to == year %}selected{% endif %}>{{ year }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Make
+        <select name="make" id="make-select" required>
+            <option value="">Pick a make</option>
+            {% for make in makes %}
+                <option value="{{ make }}" {% if plan and plan.make == make %}selected{% endif %}>{{ make }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Model (optional)
+        <select name="model" id="model-select">
+            <option value="">Any model</option>
+            {% if plan and plan.model %}
+                <option value="{{ plan.model }}" selected>{{ plan.model }}</option>
+            {% endif %}
+        </select>
+    </label>
+    <label>Area
+        <select name="area">
+            {% for key, (label, yards) in areas.items() %}
+                <option value="{{ key }}" {% if plan and plan.area == key %}selected{% endif %}>{{ label|title }} ({{ yards|length }} yards)</option>
+            {% endfor %}
+        </select>
+    </label>
+
+    <label class="wide">Who to email
+        <textarea name="emails" rows="4" placeholder="One email address per line. Only people who agreed to hear from you.">{{ plan.emails_raw if plan else "" }}</textarea>
+    </label>
+    <label class="checkbox-row wide">
+        <input type="checkbox" name="include_waitlist" value="1" {% if plan and plan.include_waitlist %}checked{% endif %}>
+        Also email the waitlist ({{ waitlist_ready }} confirmed and subscribed)
+    </label>
+
+    <div class="outreach-actions wide">
+        <button type="submit" name="action" value="preview">Preview</button>
+        <button type="submit" name="action" value="test" class="ghost">Send me a test</button>
+        {% if plan and plan.ready %}
+            <input type="hidden" name="signature" value="{{ plan.signature }}">
+            <button type="submit" name="action" value="send"
+                    onclick="return confirm('Send this to {{ plan.recipients|length }} {{ 'person' if plan.recipients|length == 1 else 'people' }}? This cannot be undone.');">
+                Send to {{ plan.recipients|length }} {{ 'person' if plan.recipients|length == 1 else 'people' }}
+            </button>
+        {% endif %}
+    </div>
+</form>
+
+{% if plan %}
+    <h3>Preview</h3>
+    {% if plan.errors %}
+        <ul class="flashes">
+            {% for error in plan.errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+    {% endif %}
+    {% if plan.count is defined and plan.subject is defined %}
+        <p><strong>{{ plan.count }}</strong> matching in {{ plan.area_label }}. Subject: <em>{{ plan.subject }}</em></p>
+    {% endif %}
+    {% if plan.recipients %}
+        <h4>Will send to {{ plan.recipients|length }}</h4>
+        <p class="sync-time">{% for r in plan.recipients %}{{ r.email }}{% if r.from_waitlist %} (waitlist){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if plan.skipped %}
+        <h4>Skipped</h4>
+        <ul class="yard-counts">
+            {% for email, why in plan.skipped %}<li>{{ email }}: {{ why }}</li>{% endfor %}
+        </ul>
+    {% endif %}
+    {% if plan.invalid %}
+        <p class="sync-time">Not valid email addresses, ignored: {{ plan.invalid|join(", ") }}</p>
+    {% endif %}
+    {% if plan.overflow %}
+        <p class="sync-time">{{ plan.overflow }} more are over the limit of {{ max_recipients }} per send. Send again after this batch.</p>
+    {% endif %}
+    {% if preview_html %}
+        <iframe class="email-preview" title="Email preview" sandbox srcdoc="{{ preview_html }}"></iframe>
+    {% endif %}
+{% endif %}
+
+<h3>Recent sends</h3>
+{% if recent_sends %}
+    <table>
+        <thead><tr><th>Sent</th><th>Car</th><th>Years</th><th>Area</th><th>Count</th><th>Recipients</th></tr></thead>
+        <tbody>
+            {% for sent_at, make, model, year_from, year_to, area, vehicle_count, recipients in recent_sends %}
+                <tr>
+                    <td>{{ sent_at[:10]|us_date }}</td>
+                    <td>{{ make }} {{ model }}</td>
+                    <td class="mono">{{ year_from or "any" }} to {{ year_to or "any" }}</td>
+                    <td>{{ areas[area][0] if area in areas else area }}</td>
+                    <td class="mono">{{ vehicle_count }}</td>
+                    <td class="mono">{{ recipients }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>Nothing sent yet.</p>
+{% endif %}
+
+<h3>Prospects ({{ prospects|length }})</h3>
+<p class="sync-time">Everyone who isn't a user yet: the waitlist, and addresses you've emailed. An address can be emailed again after {{ recontact_days }} days, and never after they unsubscribe.</p>
+{% if prospects %}
+    <table>
+        <thead><tr><th>Email</th><th>Source</th><th>Looking for</th><th>Status</th><th>Last emailed</th></tr></thead>
+        <tbody>
+            {% for id, email, source, interest, confirmed, unsubscribed, created_at, last_emailed_at, converted_user_id in prospects %}
+                <tr>
+                    <td>{{ email }}</td>
+                    <td>{{ source }}</td>
+                    <td>{{ interest or "" }}</td>
+                    <td>{% if converted_user_id %}signed up{% elif unsubscribed %}unsubscribed{% elif confirmed %}confirmed{% else %}waiting to confirm{% endif %}</td>
+                    <td>{{ last_emailed_at[:10]|us_date if last_emailed_at else "never" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>No prospects yet.</p>
+{% endif %}
+
+<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+{% endblock %}

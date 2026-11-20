@@ -13,7 +13,8 @@ SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send"
 WEBSITE_URL = "https://yard-watch.com"
 
 
-def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None):
+def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None,
+               list_unsubscribe=False):
     """Send an email through SendGrid - plain text only, or plain text
     plus a styled HTML version (html_body) for emails worth dressing up.
     Does nothing (just prints a warning) if the .env file isn't set up
@@ -49,6 +50,11 @@ def send_email(to_email, subject, body, unsubscribe_url=None, include_link_foote
         # redirect URL instead of leaving it as a plain, readable link.
         "tracking_settings": {"click_tracking": {"enable": False}}
     }
+
+    # Lets Gmail/Outlook show their own "Unsubscribe" button, which keeps
+    # marketing-style emails out of the spam folder.
+    if list_unsubscribe and unsubscribe_url:
+        payload["headers"] = {"List-Unsubscribe": f"<{unsubscribe_url}>"}
 
     headers = {
         "Authorization": f"Bearer {SENDGRID_API_KEY}",
@@ -279,6 +285,44 @@ def render_resync_report_html(stats):
 {skipped_note}
 """
     return _email_shell("Resync Complete", body, "Open Admin Panel", f"{WEBSITE_URL}/admin", signed=False)
+
+
+def render_outreach_html(headline, summary_sentence, join_url, mailing_address, test=False):
+    """Invite email for someone who isn't a user yet: how many of a car are
+    in the yards right now, and a sign-up button that also puts that car
+    on their watchlist. Carries the postal address the law requires on
+    marketing email; the unsubscribe link is added by send_email()."""
+    banner = ""
+    if test:
+        banner = """\
+<p style="margin:0 0 16px; padding:8px 12px; background:#f5f3ee; font-family:'Courier New',Courier,monospace; font-size:11px; letter-spacing:0.08em; color:#b6522a;">TEST SEND. Nobody else got this one.</p>
+"""
+    body = f"""\
+{banner}<p style="margin:0; font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:1.65; color:#4a4f56;">
+  {summary_sentence}
+</p>
+<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:1.65; color:#4a4f56;">
+  Sign up free and we'll put it on your watchlist, show you the yard and row for each one, and email you the moment another one shows up.
+</p>
+"""
+    html = _email_shell(headline, body, "Sign up and see where they are", join_url, signed=False)
+    footer = (
+        f'<p style="margin:20px 40px 0; text-align:center; font-family:Arial,Helvetica,sans-serif; '
+        f'font-size:11px; line-height:1.6; color:#9aa0a8;">You are getting this because you showed interest in cars at Idaho junkyards. '
+        f'Sent by YardWatch, {mailing_address}</p>'
+    )
+    return html.replace("</body>", footer + "</body>")
+
+
+def render_waitlist_confirm_html(confirm_url):
+    """Double opt-in for the landing page waitlist: nothing is sent to
+    that address until they click this."""
+    body = """\
+<p style="margin:0; font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:1.65; color:#4a4f56;">
+  Someone (hopefully you) asked to hear from YardWatch when cars you want show up in Idaho junkyards. Confirm your address and you're on the list. If that wasn't you, ignore this email and nothing will happen.
+</p>
+"""
+    return _email_shell("Confirm Your Email", body, "Confirm My Email", confirm_url, signed=False)
 
 
 def render_password_reset_html(reset_url):

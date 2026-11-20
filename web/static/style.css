@@ -473,3 +473,50 @@ footer.foot-nav a {
 footer.foot-nav a:hover {
     color: var(--text);
 }
+
+/* ---------- outreach (super-admin) ---------- */
+textarea {
+    font-family: 'Inter', system-ui, sans-serif;
+    padding: 10px 12px;
+    font-size: 15px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--text);
+    width: 100%;
+    resize: vertical;
+}
+textarea:focus {
+    border-color: var(--accent);
+}
+.outreach-form .wide {
+    flex: 1 1 100%;
+}
+.outreach-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+button.ghost {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+}
+button.ghost:hover {
+    background: transparent;
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.email-preview {
+    width: 100%;
+    max-width: 640px;
+    height: 560px;
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #e9e6df;
+}
+code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+}

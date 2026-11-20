@@ -30,6 +30,12 @@
     {% endif %}
 {% endif %}
 
+{% if viewer_is_super_admin %}
+    <h3>Outreach</h3>
+    <p>Tell people who haven't signed up yet how many of a car are in the yards, with a link that adds it to their watchlist.</p>
+    <p><a class="export-link" href="{{ url_for('routes.admin_outreach') }}">Open outreach</a></p>
+{% endif %}
+
 <h3>Users ({{ users|length }})</h3>
 {% if users %}
     <table>

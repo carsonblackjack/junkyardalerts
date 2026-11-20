@@ -3,6 +3,7 @@
 {% block content %}
 <div class="mono authtag"><span class="blink"></span>PUBLIC BETA</div>
 <h1 class="disp authtitle">Sign up</h1>
+{% if pending_watch_label %}<p class="authnote">Sign up and we'll add <strong>{{ pending_watch_label }}</strong> to your watchlist.</p>{% endif %}
 <p class="authlede">{% if invite_required %}YardWatch is in beta. You'll need an invite code to join.{% else %}YardWatch is in public beta. Free to join, no invite needed.{% endif %}</p>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <form method="post" class="authform">
@@ -13,7 +14,7 @@
         <input type="text" name="first_name" placeholder="What should we call you?" autocomplete="given-name">
     </label>
     <label><span>Email</span>
-        <input type="email" name="email" value="{{ request.form.get('email', '') }}" autocomplete="email" required>
+        <input type="email" name="email" value="{{ request.form.get('email', prefill_email) }}" autocomplete="email" required>
     </label>
     <label><span>Password</span>
         <input type="password" name="password" autocomplete="new-password" required>

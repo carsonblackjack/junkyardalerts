@@ -1,16 +1,20 @@
 import csv
+import hashlib
+import hmac
 import io
 import os
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.database import (
     SPOTTED_EXPIRY_DAYS,
+    add_prospect,
     add_watchlist_item,
+    confirm_prospect,
     create_password_reset_token,
     create_user,
     delete_user_account,
@@ -25,6 +29,10 @@ from database.database import (
     get_explore_vehicles,
     get_inventory_counts_by_yard,
     get_matches_grouped,
+    get_prospect_by_id,
+    get_prospect_status,
+    get_prospects,
+    get_recent_outreach,
     get_recent_vehicles,
     get_recent_vehicles_for_yard,
     get_user_by_email,
@@ -34,9 +42,15 @@ from database.database import (
     get_unmet_searches,
     get_unmet_watchlist_demand,
     get_valid_reset_token_user,
+    get_waitlist_recipients,
     get_watchlist,
     get_yard_sync_times,
+    count_vehicles_in_yards,
     log_login,
+    log_outreach,
+    mark_prospect_converted,
+    mark_confirmation_sent,
+    mark_prospect_emailed,
     log_search,
     redeem_invite_code,
     remove_watchlist_item,
@@ -53,9 +67,21 @@ from database.database import (
 from notifications.notifier import (
     ALERT_EMAIL_TO,
     WEBSITE_URL,
+    render_outreach_html,
+    render_waitlist_confirm_html,
     render_invite_email_html,
     render_password_reset_html,
     send_email,
+)
+from web.outreach import (
+    AREAS,
+    MAX_RECIPIENTS_PER_SEND,
+    RECONTACT_DAYS,
+    describe_search,
+    make_join_token,
+    parse_emails,
+    read_join_token,
+    watch_label,
 )
 from scraper.jalopy import ALL_MAKES as JALOPY_MAKES
 from scraper.trusty_pap import ALL_MAKES as TRUSTY_MAKES
@@ -74,6 +100,29 @@ REQUIRE_INVITE_CODE = os.getenv("REQUIRE_INVITE_CODE", "").lower() in ("1", "tru
 @routes.app_context_processor
 def inject_invite_setting():
     return {"invite_required": REQUIRE_INVITE_CODE}
+
+
+@routes.app_context_processor
+def inject_signup_context():
+    """When someone arrives from an outreach email, the sign-up page shows
+    which car will be added to their watchlist and fills in their email."""
+    watch = session.get("pending_watch")
+    label = watch_label(watch["make"], watch["model"], watch["year_from"], watch["year_to"]) if watch else ""
+    return {"prefill_email": session.get("prefill_email", ""), "pending_watch_label": label}
+
+
+def apply_pending_watch(user_id):
+    """Add the car from an outreach email's sign-up link to this user's
+    watchlist. Returns its label, or None if there was nothing pending."""
+    watch = session.pop("pending_watch", None)
+    session.pop("prefill_email", None)
+    if not watch:
+        return None
+    add_watchlist_item(
+        user_id, watch["make"], watch["model"], datetime.now(timezone.utc).isoformat(),
+        watch["year_from"], watch["year_to"],
+    )
+    return watch_label(watch["make"], watch["model"], watch["year_from"], watch["year_to"])
 
 # Every make either yard's website lets you search for, combined.
 ALL_MAKES = sorted(set(JALOPY_MAKES) | set(TRUSTY_MAKES))
@@ -218,7 +267,13 @@ def register():
                 include_link_footer=False,
             )
 
-        flash("Account created! Please log in.")
+        mark_prospect_converted(email, user_id)
+        watch_added = apply_pending_watch(user_id)
+
+        message = "Account created! Please log in."
+        if watch_added:
+            message += f" Your {watch_added} watch will be on your watchlist when you do."
+        flash(message)
         return redirect(url_for("routes.login"))
 
     return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
@@ -246,6 +301,9 @@ def login():
         session["is_admin"] = bool(user[4])
         session["first_name"] = user[8]
         session["is_super_admin"] = bool(user[9])
+        watch_added = apply_pending_watch(user[0])
+        if watch_added:
+            flash(f"Added {watch_added} to your watchlist.")
         log_login(user[0], datetime.now(timezone.utc).isoformat())
         return redirect(url_for("routes.dashboard"))
 
@@ -677,3 +735,264 @@ def watchlist_add():
 def watchlist_remove(item_id):
     remove_watchlist_item(item_id, session["user_id"])
     return redirect(url_for("routes.dashboard"))
+
+
+@routes.route("/join/<token>")
+def join(token):
+    """Where the sign-up button in an outreach email lands: remembers the
+    car (and the person's email) for the sign-up page, then sends them
+    there."""
+    watch = read_join_token(current_app.secret_key, token)
+    if not watch:
+        flash("That sign-up link has expired, but you can still join below.")
+        return redirect(url_for("routes.register"))
+
+    session["pending_watch"] = {key: watch[key] for key in ("make", "model", "year_from", "year_to")}
+    prospect = get_prospect_by_id(watch["prospect_id"]) if watch["prospect_id"] else None
+    if prospect:
+        session["prefill_email"] = prospect["email"]
+
+    if "user_id" in session:
+        label = apply_pending_watch(session["user_id"])
+        flash(f"Added {label} to your watchlist.")
+        return redirect(url_for("routes.dashboard"))
+
+    if prospect and get_user_by_email(prospect["email"]):
+        flash("You already have an account. Log in and we'll add that car to your watchlist.")
+        return redirect(url_for("routes.login"))
+
+    return redirect(url_for("routes.register"))
+
+
+@routes.route("/waitlist", methods=["GET", "POST"])
+def waitlist():
+    """Landing-page waitlist for people who aren't ready to make an account.
+    Double opt-in: nothing else is sent until they click the link in the
+    confirmation email."""
+    if request.method == "POST":
+        if not verify_turnstile(request.form.get("cf-turnstile-response"), request.remote_addr):
+            flash("Please complete the security check and try again.")
+            return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
+
+        emails, _ = parse_emails(request.form.get("email", ""))
+        if len(emails) != 1:
+            flash("Enter one valid email address.")
+            return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
+
+        now = datetime.now(timezone.utc)
+        interest = request.form.get("interest", "").strip()[:200]
+        prospect, created = add_prospect(emails[0], "landing", now.isoformat(), confirmed=False, interest=interest)
+
+        # Don't let the form be used to spam one address with confirmations.
+        status = get_prospect_status(emails[0])
+        recently_sent = False
+        if status and status["confirm_sent_at"]:
+            recently_sent = datetime.fromisoformat(status["confirm_sent_at"]) > now - timedelta(hours=1)
+
+        if (not prospect["confirmed"] or prospect["unsubscribed"]) and not recently_sent:
+            confirm_url = f"{WEBSITE_URL}/waitlist/confirm/{prospect['token']}"
+            try:
+                send_email(
+                    prospect["email"], "Confirm your email for YardWatch",
+                    f"Confirm your email to join the YardWatch list: {confirm_url}\n\nIf this wasn't you, ignore this email.",
+                    include_link_footer=False, html_body=render_waitlist_confirm_html(confirm_url),
+                )
+                mark_confirmation_sent(prospect["id"], now.isoformat())
+            except Exception as e:
+                print(f"Waitlist confirmation email failed: {e}")
+
+        # Same answer whether or not the address was new, so this can't be
+        # used to find out who's on the list.
+        return render_template("waitlist.html", state="sent")
+
+    return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
+
+
+@routes.route("/waitlist/confirm/<token>")
+def waitlist_confirm(token):
+    email = confirm_prospect(token)
+    return render_template("waitlist.html", state="confirmed" if email else "invalid")
+
+
+MAILING_ADDRESS = os.getenv("MAILING_ADDRESS", "").strip()
+
+
+def _plan_signature(plan):
+    """Ties a Send click to exactly what was previewed (same car, area, and
+    recipients), signed so it can't be forged from another site."""
+    data = "|".join([
+        plan["make"], plan["model"], plan["year_from"], plan["year_to"], plan["area"],
+        ",".join(sorted(r["email"] for r in plan["recipients"])),
+    ])
+    return hmac.new(current_app.secret_key.encode(), data.encode(), hashlib.sha256).hexdigest()
+
+
+def build_outreach_plan(form):
+    """Work out what an outreach send would do, without sending anything:
+    how many matching cars there are, who would get the email, and who gets
+    skipped and why."""
+    plan = {
+        "make": form.get("make", "").strip().upper(),
+        "model": form.get("model", "").strip().upper(),
+        "year_from": form.get("year_from", "").strip(),
+        "year_to": form.get("year_to", "").strip(),
+        "area": form.get("area", "treasure_valley"),
+        "emails_raw": form.get("emails", ""),
+        "include_waitlist": bool(form.get("include_waitlist")),
+        "errors": [], "recipients": [], "skipped": [], "invalid": [], "overflow": 0,
+        "count": 0, "ready": False,
+    }
+
+    if not plan["make"]:
+        plan["errors"].append("Pick a make.")
+    if plan["area"] not in AREAS:
+        plan["errors"].append("Pick an area.")
+    if plan["year_from"] and plan["year_to"] and plan["year_from"] > plan["year_to"]:
+        plan["errors"].append("Year From can't be after Year To.")
+    if plan["errors"]:
+        return plan
+
+    area_label, yards = AREAS[plan["area"]]
+    plan["area_label"] = area_label
+    plan["count"] = count_vehicles_in_yards(yards, plan["make"], plan["model"], plan["year_from"], plan["year_to"])
+    described = describe_search(plan["make"], plan["model"], plan["year_from"], plan["year_to"], plan["count"])
+    verb = "is" if plan["count"] == 1 else "are"
+    plan["subject"] = f"{described} {verb} in {area_label} yards"
+    plan["headline"] = f"{described} in {area_label} yards"
+    plan["summary"] = f"There {verb} {described} in {area_label} yards right now."
+
+    if plan["count"] == 0:
+        plan["errors"].append("There are no matching cars in those yards right now, so there's nothing to tell anyone.")
+
+    plan["car_ok"] = not plan["errors"]
+
+    typed, plan["invalid"] = parse_emails(plan["emails_raw"])
+    candidates = list(typed)
+    if plan["include_waitlist"]:
+        candidates += [email for _, email, _ in get_waitlist_recipients() if email not in set(typed)]
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RECONTACT_DAYS)
+    for email in candidates:
+        status = get_prospect_status(email)
+        if get_user_by_email(email):
+            plan["skipped"].append((email, "already has an account"))
+        elif status and status["unsubscribed"]:
+            plan["skipped"].append((email, "unsubscribed"))
+        elif status and status["last_emailed_at"] and datetime.fromisoformat(status["last_emailed_at"]) > cutoff:
+            plan["skipped"].append((email, f"emailed in the last {RECONTACT_DAYS} days"))
+        else:
+            plan["recipients"].append({"email": email, "from_waitlist": email not in typed})
+
+    if len(plan["recipients"]) > MAX_RECIPIENTS_PER_SEND:
+        plan["overflow"] = len(plan["recipients"]) - MAX_RECIPIENTS_PER_SEND
+        plan["recipients"] = plan["recipients"][:MAX_RECIPIENTS_PER_SEND]
+
+    if not plan["recipients"] and not plan["errors"]:
+        plan["errors"].append("There's no one to send this to. Add email addresses or include the waitlist.")
+
+    plan["ready"] = not plan["errors"]
+    plan["signature"] = _plan_signature(plan)
+    return plan
+
+
+def _outreach_email_parts(plan, join_url, unsubscribe_url, test=False):
+    address = MAILING_ADDRESS or "[mailing address not set]"
+    text = (
+        f"{plan['summary']}\n\n"
+        "Sign up free and we'll put it on your watchlist, show you the yard and row for each one, "
+        "and email you the moment another one shows up.\n\n"
+        f"Sign up and see where they are: {join_url}\n\n"
+        f"You are getting this because you showed interest in cars at Idaho junkyards. Sent by YardWatch, {address}"
+    )
+    html = render_outreach_html(plan["headline"], plan["summary"], join_url, address, test=test)
+    return text, html
+
+
+@routes.route("/admin/outreach", methods=["GET", "POST"])
+@super_admin_required
+def admin_outreach():
+    plan = None
+    preview_html = None
+    action = request.form.get("action", "") if request.method == "POST" else ""
+
+    if action:
+        plan = build_outreach_plan(request.form)
+        needs_address = action == "send"
+        if needs_address and not MAILING_ADDRESS:
+            plan["errors"].append(
+                "Set the MAILING_ADDRESS environment variable first. Marketing emails are legally required to include a real postal address."
+            )
+            plan["ready"] = False
+
+        if action == "test" and plan.get("car_ok"):
+            # A test goes only to the admin, uses a join link with no prospect, and isn't logged.
+            token = make_join_token(current_app.secret_key, 0, plan["make"], plan["model"], plan["year_from"], plan["year_to"])
+            join_url = f"{WEBSITE_URL}/join/{token}"
+            text, html = _outreach_email_parts(plan, join_url, None, test=True)
+            try:
+                send_email(session["user_email"], "[TEST] " + plan["subject"], text, include_link_footer=False, html_body=html)
+                flash(f"Test email sent to {session['user_email']}.")
+            except Exception as e:
+                flash(f"The test email failed to send: {e}")
+            return redirect(url_for("routes.admin_outreach"))
+
+        if action == "send":
+            if not hmac.compare_digest(request.form.get("signature", ""), plan.get("signature", "x")):
+                plan["errors"].append("Something changed after you previewed. Preview again, then send.")
+                plan["ready"] = False
+            if plan["ready"]:
+                sent, failed = 0, []
+                now = datetime.now(timezone.utc).isoformat()
+                for recipient in plan["recipients"]:
+                    prospect, _ = add_prospect(recipient["email"], "admin", now, confirmed=True)
+                    token = make_join_token(
+                        current_app.secret_key, prospect["id"], plan["make"], plan["model"], plan["year_from"], plan["year_to"],
+                    )
+                    join_url = f"{WEBSITE_URL}/join/{token}"
+                    unsubscribe_url = f"{WEBSITE_URL}/unsubscribe/{prospect['token']}"
+                    text, html = _outreach_email_parts(plan, join_url, unsubscribe_url)
+                    try:
+                        send_email(
+                            recipient["email"], plan["subject"], text, unsubscribe_url,
+                            include_link_footer=False, html_body=html, list_unsubscribe=True,
+                        )
+                    except Exception as e:
+                        failed.append(recipient["email"])
+                        print(f"Outreach email to {recipient['email']} failed: {e}")
+                        continue
+                    mark_prospect_emailed(prospect["id"], now)
+                    log_outreach(
+                        prospect["id"], session["user_id"], plan["make"], plan["model"], plan["year_from"],
+                        plan["year_to"], plan["area"], plan["count"], now,
+                    )
+                    sent += 1
+
+                message = f"Sent {sent} email{'s' if sent != 1 else ''}."
+                if plan["skipped"]:
+                    message += f" Skipped {len(plan['skipped'])}."
+                if failed:
+                    message += f" {len(failed)} failed to send: {', '.join(failed)}."
+                if plan["overflow"]:
+                    message += f" {plan['overflow']} more were over the limit of {MAX_RECIPIENTS_PER_SEND} per send."
+                flash(message)
+                return redirect(url_for("routes.admin_outreach"))
+
+        if action == "preview" and plan["ready"]:
+            address = MAILING_ADDRESS or "[mailing address not set]"
+            preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address)
+
+    prospects = get_prospects(100)
+    return render_template(
+        "admin_outreach.html",
+        plan=plan,
+        preview_html=preview_html,
+        areas=AREAS,
+        makes=ALL_MAKES,
+        years=get_distinct_years(),
+        mailing_address_set=bool(MAILING_ADDRESS),
+        max_recipients=MAX_RECIPIENTS_PER_SEND,
+        recontact_days=RECONTACT_DAYS,
+        prospects=prospects,
+        waitlist_ready=len(get_waitlist_recipients()),
+        recent_sends=get_recent_outreach(),
+    )

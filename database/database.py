@@ -173,6 +173,42 @@ def initialize_database():
         )
     """)
 
+    # People who aren't users yet: the waitlist on the landing page, and
+    # addresses a super-admin typed in for outreach. "confirmed" means we
+    # know they want to hear from us (they clicked the confirm link, or a
+    # super-admin vouched for them); "token" powers their unsubscribe and
+    # confirm links.
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS prospects (
+            {id_column},
+            email TEXT UNIQUE NOT NULL,
+            source TEXT NOT NULL DEFAULT 'admin',
+            interest TEXT NOT NULL DEFAULT '',
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            unsubscribed INTEGER NOT NULL DEFAULT 0,
+            token TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_emailed_at TEXT,
+            confirm_sent_at TEXT,
+            converted_user_id INTEGER
+        )
+    """)
+
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS outreach_log (
+            {id_column},
+            prospect_id INTEGER NOT NULL,
+            sent_by INTEGER NOT NULL,
+            make TEXT NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            year_from TEXT NOT NULL DEFAULT '',
+            year_to TEXT NOT NULL DEFAULT '',
+            area TEXT NOT NULL,
+            vehicle_count INTEGER NOT NULL,
+            sent_at TEXT NOT NULL
+        )
+    """)
+
     # How many vehicles the yard's website listed at its last clean check.
     # reconcile_yard() uses it to notice when a check looks suspiciously small.
     if USING_POSTGRES:
@@ -684,6 +720,14 @@ def unsubscribe_by_token(token):
     user = cursor.fetchone()
 
     if not user:
+        # Not a user: maybe a waitlist / outreach contact.
+        cursor.execute(_q("SELECT id, email FROM prospects WHERE token = ?"), (token,))
+        prospect = cursor.fetchone()
+        if prospect:
+            cursor.execute(_q("UPDATE prospects SET unsubscribed = 1 WHERE id = ?"), (prospect[0],))
+            conn.commit()
+            conn.close()
+            return prospect[1]
         conn.close()
         return None
 
@@ -1117,6 +1161,183 @@ def get_yard_sync_times():
     conn.close()
 
     return times
+
+
+def add_prospect(email, source, now, confirmed=False, interest=""):
+    """Add someone to the prospects list. Returns (prospect, created):
+    `prospect` is {"id", "email", "token", "confirmed", "unsubscribed"},
+    `created` is True if this address is new. An address that already
+    exists is never un-unsubscribed. A super-admin vouching for an address
+    (confirmed=True) upgrades it to confirmed."""
+    email = email.strip().lower()
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT id, token, confirmed, unsubscribed FROM prospects WHERE email = ?"), (email,))
+    row = cursor.fetchone()
+    created = row is None
+
+    if created:
+        token = secrets.token_urlsafe(32)
+        cursor.execute(_q("""
+            INSERT INTO prospects (email, source, interest, confirmed, token, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """), (email, source, interest, 1 if confirmed else 0, token, now))
+        conn.commit()
+        cursor.execute(_q("SELECT id, token, confirmed, unsubscribed FROM prospects WHERE email = ?"), (email,))
+        row = cursor.fetchone()
+    elif confirmed and not row[2]:
+        cursor.execute(_q("UPDATE prospects SET confirmed = 1 WHERE id = ?"), (row[0],))
+        conn.commit()
+        row = (row[0], row[1], 1, row[3])
+
+    conn.close()
+
+    return {"id": row[0], "email": email, "token": row[1], "confirmed": bool(row[2]), "unsubscribed": bool(row[3])}, created
+
+
+def get_prospect_by_id(prospect_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("SELECT id, email, token, confirmed, unsubscribed FROM prospects WHERE id = ?"), (prospect_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {"id": row[0], "email": row[1], "token": row[2], "confirmed": bool(row[3]), "unsubscribed": bool(row[4])}
+
+
+def confirm_prospect(token):
+    """Mark a waitlist signup as confirmed (they clicked the link in the
+    confirmation email). Returns their email, or None for a bad token."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("SELECT id, email FROM prospects WHERE token = ?"), (token,))
+    row = cursor.fetchone()
+    if row:
+        cursor.execute(_q("UPDATE prospects SET confirmed = 1, unsubscribed = 0 WHERE id = ?"), (row[0],))
+        conn.commit()
+    conn.close()
+    return row[1] if row else None
+
+
+def mark_prospect_emailed(prospect_id, now):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("UPDATE prospects SET last_emailed_at = ? WHERE id = ?"), (now, prospect_id))
+    conn.commit()
+    conn.close()
+
+
+def mark_prospect_converted(email, user_id):
+    """Record that a prospect went on to create an account."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("UPDATE prospects SET converted_user_id = ? WHERE email = ?"), (user_id, email.strip().lower()))
+    conn.commit()
+    conn.close()
+
+
+def get_prospects(limit=200):
+    """[(id, email, source, interest, confirmed, unsubscribed, created_at,
+    last_emailed_at, converted_user_id), ...], newest first."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("""
+        SELECT id, email, source, interest, confirmed, unsubscribed, created_at, last_emailed_at, converted_user_id
+        FROM prospects ORDER BY id DESC LIMIT ?
+    """), (limit,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def get_waitlist_recipients():
+    """Confirmed, still-subscribed waitlist signups who haven't made an
+    account: [(id, email, token), ...]."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, email, token FROM prospects
+        WHERE confirmed = 1 AND unsubscribed = 0 AND converted_user_id IS NULL
+        ORDER BY id
+    """)
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def get_prospect_status(email):
+    """{"unsubscribed", "last_emailed_at", "confirm_sent_at"} for this
+    address, or None if it isn't a prospect yet."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("SELECT unsubscribed, last_emailed_at, confirm_sent_at FROM prospects WHERE email = ?"), (email.strip().lower(),))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {"unsubscribed": bool(row[0]), "last_emailed_at": row[1], "confirm_sent_at": row[2]}
+
+
+def mark_confirmation_sent(prospect_id, now):
+    """Record that a waitlist confirmation email went out (tracked apart
+    from outreach emails so it doesn't count as having contacted them)."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("UPDATE prospects SET confirm_sent_at = ? WHERE id = ?"), (now, prospect_id))
+    conn.commit()
+    conn.close()
+
+
+def log_outreach(prospect_id, sent_by, make, model, year_from, year_to, area, vehicle_count, sent_at):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("""
+        INSERT INTO outreach_log (prospect_id, sent_by, make, model, year_from, year_to, area, vehicle_count, sent_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """), (prospect_id, sent_by, make, model, year_from, year_to, area, vehicle_count, sent_at))
+    conn.commit()
+    conn.close()
+
+
+def get_recent_outreach(limit=15):
+    """One row per send batch: [(sent_at, make, model, year_from, year_to,
+    area, vehicle_count, recipients), ...], newest first."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("""
+        SELECT MAX(sent_at), make, model, year_from, year_to, area, MAX(vehicle_count), COUNT(*)
+        FROM outreach_log
+        GROUP BY substr(sent_at, 1, 16), sent_by, make, model, year_from, year_to, area
+        ORDER BY MAX(sent_at) DESC
+        LIMIT ?
+    """), (limit,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def count_vehicles_in_yards(yards, make, model="", year_from="", year_to=""):
+    """How many vehicles match this make (and optionally model / year
+    range) across just these yards."""
+    if not yards:
+        return 0
+    placeholders = ", ".join("?" for _ in yards)
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q(f"""
+        SELECT COUNT(*)
+        FROM vehicles v
+        WHERE v.yard IN ({placeholders})
+        AND UPPER(v.make) = UPPER(?)
+        AND (? = '' OR UPPER(v.model) = UPPER(?))
+        AND (? = '' OR v.year >= ?)
+        AND (? = '' OR v.year <= ?)
+    """), (*yards, make, model, model, year_from, year_from, year_to, year_to))
+    count = cursor.fetchone()[0]
+    conn.close()
+    return count
 
 
 _EXPLORE_FILTER_SQL = """
