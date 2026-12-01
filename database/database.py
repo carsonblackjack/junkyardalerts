@@ -194,6 +194,26 @@ def initialize_database():
         )
     """)
 
+    # Short links a super-admin can text or post. The counters show how far
+    # people get: opened the page, tapped sign up, finished signing up.
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS share_links (
+            {id_column},
+            code TEXT UNIQUE NOT NULL,
+            make TEXT NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            year_from TEXT NOT NULL DEFAULT '',
+            year_to TEXT NOT NULL DEFAULT '',
+            area TEXT NOT NULL,
+            created_by INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            views INTEGER NOT NULL DEFAULT 0,
+            taps INTEGER NOT NULL DEFAULT 0,
+            signups INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1
+        )
+    """)
+
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS outreach_log (
             {id_column},
@@ -1316,6 +1336,84 @@ def get_recent_outreach(limit=15):
     rows = cursor.fetchall()
     conn.close()
     return rows
+
+
+# Leaves out look-alike characters (0/O, 1/l/I) so a link can be typed by hand.
+_SHARE_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def create_share_link(make, model, year_from, year_to, area, created_by, now):
+    """Return the code for a share link to this car and area, reusing the
+    one already switched on if there is one."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        SELECT code FROM share_links
+        WHERE make = ? AND model = ? AND year_from = ? AND year_to = ? AND area = ? AND active = 1
+    """), (make, model, year_from, year_to, area))
+    row = cursor.fetchone()
+
+    if row:
+        code = row[0]
+    else:
+        code = "".join(secrets.choice(_SHARE_CODE_ALPHABET) for _ in range(7))
+        cursor.execute(_q("""
+            INSERT INTO share_links (code, make, model, year_from, year_to, area, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """), (code, make, model, year_from, year_to, area, created_by, now))
+        conn.commit()
+
+    conn.close()
+    return code
+
+
+def get_share_link(code):
+    """The active share link with this code, or None."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("""
+        SELECT code, make, model, year_from, year_to, area FROM share_links
+        WHERE code = ? AND active = 1
+    """), (code,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return dict(zip(("code", "make", "model", "year_from", "year_to", "area"), row))
+
+
+def bump_share_link(code, counter):
+    """Add one to a link's "views", "taps", or "signups"."""
+    if counter not in ("views", "taps", "signups"):
+        raise ValueError(counter)
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q(f"UPDATE share_links SET {counter} = {counter} + 1 WHERE code = ?"), (code,))
+    conn.commit()
+    conn.close()
+
+
+def get_share_links(limit=50):
+    """Active links, newest first: [(code, make, model, year_from, year_to,
+    area, views, taps, signups), ...]."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("""
+        SELECT code, make, model, year_from, year_to, area, views, taps, signups
+        FROM share_links WHERE active = 1 ORDER BY id DESC LIMIT ?
+    """), (limit,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def deactivate_share_link(code):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(_q("UPDATE share_links SET active = 0 WHERE code = ?"), (code,))
+    conn.commit()
+    conn.close()
 
 
 def count_vehicles_in_yards(yards, make, model="", year_from="", year_to=""):

@@ -119,3 +119,4 @@ body.authpage{color-scheme:dark}
 }
 
 .authnote{margin:0 0 18px;padding:10px 12px;background:rgba(255,107,26,.1);border:1px solid var(--accent,#FF6B1A);border-radius:4px;color:#ECE8E1;font-size:14px;line-height:1.45}
+.authtitle.sharetitle{font-size:clamp(38px,7vw,52px);line-height:.95}

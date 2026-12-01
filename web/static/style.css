@@ -520,3 +520,18 @@ code {
     font-family: var(--font-mono);
     font-size: 0.9em;
 }
+
+.copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    max-width: 640px;
+    margin-bottom: 10px;
+}
+.copy-row input,
+.copy-row textarea {
+    flex: 1 1 280px;
+    width: auto;
+    min-width: 0;
+}

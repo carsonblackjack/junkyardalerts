@@ -2,10 +2,10 @@
 {% block title %}YardWatch | Outreach{% endblock %}
 {% block content %}
 <h2>Outreach</h2>
-<p>Pick a car and an area. YardWatch counts how many are in those yards right now and emails people who haven't signed up, with a sign-up link that adds the car to their watchlist. Always preview first, and send yourself a test.</p>
+<p>Pick a car and an area. YardWatch counts how many are in those yards right now and emails people who haven't signed up, with a sign-up link that adds the car to their watchlist. Always preview first, and send yourself a test. For people you'd rather text or message, pick a car and choose "Get a link to share".</p>
 
 {% if not mailing_address_set %}
-    <ul class="flashes"><li>Set the <code>MAILING_ADDRESS</code> environment variable before sending. Marketing emails are legally required to include a real postal address, so sending is blocked until it's set. Test sends still work.</li></ul>
+    <ul class="flashes"><li><span>Set the <code>MAILING_ADDRESS</code> environment variable before sending. Marketing emails are legally required to include a real postal address, so sending is blocked until it's set. Test sends and share links still work.</span></li></ul>
 {% endif %}
 
 <form method="post" action="{{ url_for('routes.admin_outreach') }}" class="outreach-form">
@@ -60,6 +60,7 @@
     <div class="outreach-actions wide">
         <button type="submit" name="action" value="preview">Preview</button>
         <button type="submit" name="action" value="test" class="ghost">Send me a test</button>
+        <button type="submit" name="action" value="link" class="ghost">Get a link to share</button>
         {% if plan and plan.ready %}
             <input type="hidden" name="signature" value="{{ plan.signature }}">
             <button type="submit" name="action" value="send"
@@ -70,7 +71,20 @@
     </div>
 </form>
 
-{% if plan %}
+{% if new_link %}
+    <h3>Your link</h3>
+    <p>{{ new_link.count }} matching right now. Copy the link by itself, or the whole message to paste into a text or DM.</p>
+    <div class="copy-row">
+        <input type="text" id="share-url" value="{{ new_link.url }}" readonly aria-label="Share link">
+        <button type="button" data-copy="share-url">Copy link</button>
+    </div>
+    <div class="copy-row">
+        <textarea id="share-text" rows="2" readonly aria-label="Message with link">{{ new_link.text }}</textarea>
+        <button type="button" data-copy="share-text">Copy message</button>
+    </div>
+{% endif %}
+
+{% if plan and not plan.link_only %}
     <h3>Preview</h3>
     {% if plan.errors %}
         <ul class="flashes">
@@ -99,6 +113,38 @@
     {% if preview_html %}
         <iframe class="email-preview" title="Email preview" sandbox srcdoc="{{ preview_html }}"></iframe>
     {% endif %}
+{% endif %}
+
+<h3>Share links</h3>
+{% if share_links %}
+    <p class="sync-time">Opened counts page visits (yours and link previews are left out where they can be spotted). Tapped is the sign-up button. Signed up is a finished account.</p>
+    <table>
+        <thead><tr><th>Car</th><th>Years</th><th>Area</th><th>Opened</th><th>Tapped</th><th>Signed up</th><th>Link</th><th></th></tr></thead>
+        <tbody>
+            {% for code, make, model, year_from, year_to, area, views, taps, signups in share_links %}
+                <tr>
+                    <td>{{ make }} {{ model }}</td>
+                    <td class="mono">{{ year_from or "any" }} to {{ year_to or "any" }}</td>
+                    <td>{{ areas[area][0] if area in areas else area }}</td>
+                    <td class="mono">{{ views }}</td>
+                    <td class="mono">{{ taps }}</td>
+                    <td class="mono">{{ signups }}</td>
+                    <td>
+                        <input type="hidden" id="link-{{ code }}" value="{{ website_url }}/s/{{ code }}">
+                        <button type="button" class="ghost" data-copy="link-{{ code }}">Copy</button>
+                    </td>
+                    <td>
+                        <form method="post" action="{{ url_for('routes.admin_share_link_off', code=code) }}" style="display: inline; margin: 0;"
+                              onsubmit="return confirm('Turn this link off? Anyone who opens it will see that it has ended.');">
+                            <button type="submit" class="ghost">Turn off</button>
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>No links yet. Pick a car above and choose "Get a link to share".</p>
 {% endif %}
 
 <h3>Recent sends</h3>
@@ -144,4 +190,5 @@
 {% endif %}
 
 <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+<script src="{{ url_for('static', filename='copy.js') }}"></script>
 {% endblock %}

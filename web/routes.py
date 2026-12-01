@@ -14,7 +14,10 @@ from database.database import (
     SPOTTED_EXPIRY_DAYS,
     add_prospect,
     add_watchlist_item,
+    bump_share_link,
     confirm_prospect,
+    create_share_link,
+    deactivate_share_link,
     create_password_reset_token,
     create_user,
     delete_user_account,
@@ -33,6 +36,8 @@ from database.database import (
     get_prospect_status,
     get_prospects,
     get_recent_outreach,
+    get_share_link,
+    get_share_links,
     get_recent_vehicles,
     get_recent_vehicles_for_yard,
     get_user_by_email,
@@ -268,6 +273,9 @@ def register():
             )
 
         mark_prospect_converted(email, user_id)
+        share_code = (session.get("pending_watch") or {}).get("share_code")
+        if share_code:
+            bump_share_link(share_code, "signups")
         watch_added = apply_pending_watch(user_id)
 
         message = "Account created! Please log in."
@@ -827,28 +835,61 @@ def _plan_signature(plan):
     return hmac.new(current_app.secret_key.encode(), data.encode(), hashlib.sha256).hexdigest()
 
 
-def build_outreach_plan(form):
-    """Work out what an outreach send would do, without sending anything:
-    how many matching cars there are, who would get the email, and who gets
-    skipped and why."""
-    plan = {
+def read_car_search(form):
+    """The car and area picked on the outreach form, plus any problems."""
+    search = {
         "make": form.get("make", "").strip().upper(),
         "model": form.get("model", "").strip().upper(),
         "year_from": form.get("year_from", "").strip(),
         "year_to": form.get("year_to", "").strip(),
         "area": form.get("area", "treasure_valley"),
-        "emails_raw": form.get("emails", ""),
-        "include_waitlist": bool(form.get("include_waitlist")),
-        "errors": [], "recipients": [], "skipped": [], "invalid": [], "overflow": 0,
-        "count": 0, "ready": False,
+    }
+    errors = []
+    if not search["make"]:
+        errors.append("Pick a make.")
+    if search["area"] not in AREAS:
+        errors.append("Pick an area.")
+    if search["year_from"] and search["year_to"] and search["year_from"] > search["year_to"]:
+        errors.append("Year From can't be after Year To.")
+    return search, errors
+
+
+def share_message(search):
+    """Today's wording for a share link, based on what's in the yards right
+    now (so an old link never claims cars that have since left)."""
+    area_label, yards = AREAS[search["area"]]
+    car = (search["make"], search["model"], search["year_from"], search["year_to"])
+    count = count_vehicles_in_yards(yards, *car)
+
+    if count == 0:
+        name = watch_label(*car)
+        headline = f"Watching {area_label} yards for your {name}"
+        summary = f"There's no {name} in {area_label} yards right now. Sign up and we'll email you when one shows up."
+        return {"count": 0, "headline": headline, "summary": summary, "button": "Sign up and get the email"}
+
+    described = describe_search(*car, count)
+    verb = "is" if count == 1 else "are"
+    where = "where it is" if count == 1 else "where they are"
+    return {
+        "count": count,
+        "headline": f"{described} in {area_label} yards",
+        "summary": f"There {verb} {described} in {area_label} yards right now.",
+        "button": f"Sign up and see {where}",
     }
 
-    if not plan["make"]:
-        plan["errors"].append("Pick a make.")
-    if plan["area"] not in AREAS:
-        plan["errors"].append("Pick an area.")
-    if plan["year_from"] and plan["year_to"] and plan["year_from"] > plan["year_to"]:
-        plan["errors"].append("Year From can't be after Year To.")
+
+def build_outreach_plan(form):
+    """Work out what an outreach send would do, without sending anything:
+    how many matching cars there are, who would get the email, and who gets
+    skipped and why."""
+    search, errors = read_car_search(form)
+    plan = {
+        **search,
+        "emails_raw": form.get("emails", ""),
+        "include_waitlist": bool(form.get("include_waitlist")),
+        "errors": errors, "recipients": [], "skipped": [], "invalid": [], "overflow": 0,
+        "count": 0, "ready": False,
+    }
     if plan["errors"]:
         return plan
 
@@ -914,8 +955,28 @@ def admin_outreach():
     plan = None
     preview_html = None
     action = request.form.get("action", "") if request.method == "POST" else ""
+    new_link = None
 
-    if action:
+    if action == "link":
+        # A link needs only a car and an area, no email addresses. It works
+        # even with no matches today: the page then offers to watch for one.
+        search, errors = read_car_search(request.form)
+        if errors:
+            plan = {**search, "errors": errors, "emails_raw": request.form.get("emails", ""),
+                    "include_waitlist": False, "recipients": [], "skipped": [], "invalid": [],
+                    "overflow": 0, "ready": False}
+        else:
+            code = create_share_link(
+                search["make"], search["model"], search["year_from"], search["year_to"], search["area"],
+                session["user_id"], datetime.now(timezone.utc).isoformat(),
+            )
+            url = f"{WEBSITE_URL}/s/{code}"
+            message = share_message(search)
+            new_link = {"url": url, "count": message["count"], "text": f"{message['summary']} {url}"}
+            plan = {**search, "errors": [], "emails_raw": request.form.get("emails", ""),
+                    "include_waitlist": False, "recipients": [], "skipped": [], "invalid": [],
+                    "overflow": 0, "ready": False, "link_only": True}
+    elif action:
         plan = build_outreach_plan(request.form)
         needs_address = action == "send"
         if needs_address and not MAILING_ADDRESS:
@@ -995,4 +1056,60 @@ def admin_outreach():
         prospects=prospects,
         waitlist_ready=len(get_waitlist_recipients()),
         recent_sends=get_recent_outreach(),
+        new_link=new_link,
+        share_links=get_share_links(),
+        website_url=WEBSITE_URL,
     )
+
+
+# Apps fetch a link to build its preview card; don't count those as people.
+_PREVIEW_BOTS = ("bot", "facebookexternalhit", "crawler", "spider", "preview", "whatsapp", "slurp")
+
+
+@routes.route("/s/<code>")
+def share_page(code):
+    """The page a shared link opens: how many of the car are in the yards
+    right now and a button to sign up. Yard and row stay behind sign-up."""
+    link = get_share_link(code.lower())
+    if not link:
+        return render_template("share.html", link=None), 404
+
+    agent = request.headers.get("User-Agent", "").lower()
+    if not session.get("is_super_admin") and not any(bot in agent for bot in _PREVIEW_BOTS):
+        bump_share_link(link["code"], "views")
+
+    return render_template(
+        "share.html", link=link, message=share_message(link),
+        share_url=f"{WEBSITE_URL}/s/{link['code']}", website_url=WEBSITE_URL,
+    )
+
+
+@routes.route("/s/<code>/join")
+def share_join(code):
+    """The sign-up button on a shared link's page: remember the car, then
+    send them to sign up (or add it right away if they're logged in)."""
+    link = get_share_link(code.lower())
+    if not link:
+        return redirect(url_for("routes.register"))
+
+    bump_share_link(link["code"], "taps")
+    session["pending_watch"] = {
+        "make": link["make"], "model": link["model"], "year_from": link["year_from"],
+        "year_to": link["year_to"], "share_code": link["code"],
+    }
+    session.pop("prefill_email", None)
+
+    if "user_id" in session:
+        label = apply_pending_watch(session["user_id"])
+        flash(f"Added {label} to your watchlist.")
+        return redirect(url_for("routes.dashboard"))
+
+    return redirect(url_for("routes.register"))
+
+
+@routes.route("/admin/outreach/link/<code>/off", methods=["POST"])
+@super_admin_required
+def admin_share_link_off(code):
+    deactivate_share_link(code)
+    flash("That link is turned off.")
+    return redirect(url_for("routes.admin_outreach"))
