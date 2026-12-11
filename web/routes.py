@@ -67,6 +67,7 @@ from database.database import (
     update_notification_preferences,
     update_password_hash,
     update_preferred_yards,
+    update_watchlist_item,
     use_reset_token,
 )
 from notifications.notifier import (
@@ -734,6 +735,27 @@ def watchlist_add():
 
     if not added:
         flash("That's already on your watchlist.")
+
+    return redirect(url_for("routes.dashboard"))
+
+
+@routes.route("/watchlist/edit/<int:item_id>", methods=["POST"])
+@login_required
+def watchlist_edit(item_id):
+    """Change the years (and model) on a car already on the watchlist."""
+    model = request.form.get("model", "").strip().upper()
+    year_from = request.form.get("year_from", "").strip()
+    year_to = request.form.get("year_to", "").strip()
+
+    if year_from and year_to and year_from > year_to:
+        flash("Year From can't be after Year To.")
+        return redirect(url_for("routes.dashboard"))
+
+    result = update_watchlist_item(item_id, session["user_id"], model, year_from, year_to)
+    if result == "duplicate":
+        flash("You're already watching that model. Edit or remove the other one instead.")
+    elif result == "updated":
+        flash("Watchlist updated.")
 
     return redirect(url_for("routes.dashboard"))
 

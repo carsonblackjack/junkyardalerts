@@ -8,6 +8,8 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
+    # Gunicorn also reads gunicorn.conf.py, which switches it to the Uvicorn
+    # worker so the site can serve the Parts Hunter connector at /mcp.
     startCommand: gunicorn run_web:app
     domains:
       - yard-watch.com
@@ -32,6 +34,14 @@ services:
       # Postal address printed in the footer of outreach emails (required by
       # law for marketing email). Outreach sending is blocked until it's set.
       - key: MAILING_ADDRESS
+        sync: false
+      # Parts Hunter connector (/mcp). The API key Claude sends; the
+      # connector stays off until it's set.
+      - key: MCP_API_KEY
+        sync: false
+      # Optional: a Postgres login that can only SELECT. The connector
+      # falls back to DATABASE_URL in read-only mode without it.
+      - key: MCP_DATABASE_URL
         sync: false
       - key: DATABASE_URL
         fromDatabase:

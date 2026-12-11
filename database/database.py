@@ -956,6 +956,29 @@ def remove_watchlist_item(watchlist_id, user_id):
     conn.close()
 
 
+def update_watchlist_item(watchlist_id, user_id, model, year_from, year_to):
+    """Change the model and year range of one of a user's watchlist items
+    (the make stays the same). Returns "updated", "duplicate" if they
+    already watch that make/model in another item, or "missing"."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(_q("""
+            UPDATE watchlist SET model = ?, year_from = ?, year_to = ?
+            WHERE id = ? AND user_id = ?
+        """), (model, year_from, year_to, watchlist_id, user_id))
+        result = "updated" if cursor.rowcount else "missing"
+        conn.commit()
+    except IntegrityError:
+        conn.rollback()
+        result = "duplicate"
+
+    conn.close()
+
+    return result
+
+
 def get_watchlist(user_id):
     """Return [(id, make, model, year_from, year_to), ...] for everything
     this user is watching."""
