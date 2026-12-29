@@ -11,8 +11,9 @@
    data-look   dusk (default), orange, or paper
 
    Each element gets a `yard` object: light(count, seed), spot(index), and
-   dress(look). It's decoration, so it stays hidden from screen readers; anything
-   it shows is also written on the page. */
+   dress(look). It fires "yard:rebuilt" when it's first drawn and again when
+   its width changes. It's decoration, so it stays hidden from screen readers;
+   anything it shows is also written on the page. */
 (function () {
   'use strict';
 
@@ -41,6 +42,8 @@
   var CAR_W = 316.6, CAR_H = 158.5;
   var GAP = 1.1;      // one car's slot, in car widths
   var STEP = 0.345;   // how far the next row back sits, in car widths
+  var SMALL = 5;      // cars narrower than this are specks
+  var LIT = 9;        // a sheet's last cell
   var body, wheels;
 
   function carPaths() {
@@ -84,21 +87,23 @@
     this.canvas.setAttribute('aria-hidden', 'true');
     el.appendChild(this.canvas);
     this.still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.lit = [];
+    this.rows = []; this.cars = []; this.active = [];
     this.wanted = { count: +el.dataset.lit || 0, seed: el.dataset.seed || 'one' };
-    this.build();
-    this.light(this.wanted.count, this.wanted.seed);
-    var self = this, width = this.w, timer;
+    var self = this, width, timer;
+    function begin() {
+      width = self.el.clientWidth;
+      self.build();
+      self.draw();
+      self.relight();
+      self.canvas.classList.add('drawn');
+      self.el.dispatchEvent(new CustomEvent('yard:rebuilt'));
+    }
+    // The words on the page go first. The picture is drawn right after them.
+    requestAnimationFrame(function () { setTimeout(begin, 0); });
     window.addEventListener('resize', function () {
       clearTimeout(timer);
-      timer = setTimeout(function () {
-        // Phones fire this when the address bar slides; only width matters.
-        if (self.el.clientWidth === width) return;
-        width = self.el.clientWidth;
-        self.build();
-        self.relight();
-        self.el.dispatchEvent(new CustomEvent('yard:rebuilt'));
-      }, 150);
+      // Phones fire this when the address bar slides; only width matters.
+      timer = setTimeout(function () { if (width !== undefined && self.el.clientWidth !== width) begin(); }, 150);
     });
   }
 
@@ -108,7 +113,8 @@
     this.canvas.width = Math.round(w * ratio);
     this.canvas.height = Math.round(h * ratio);
     this.ctx = this.canvas.getContext('2d');
-    if (!w || !h) { this.rows = []; this.cars = []; return; }
+    this.rows = []; this.cars = []; this.active = [];
+    if (!w || !h) return;
 
     var front = Math.max(84, Math.min(178, w * 0.118));
     var horizon = this.horizon = h * (parseFloat(this.el.dataset.horizon) || 0.3);
@@ -127,10 +133,9 @@
 
     // Park the cars, front row first, leaving a lane that runs to the horizon.
     var next = random(7), y = base, left = total, vanish = w * 0.5, laneFront = w * (w < 700 ? 0.8 : 0.7);
-    this.rows = []; this.cars = [];
     for (i = 0; left > 0 && i < 400; i++) {
       var size = front * Math.pow(shrink, i), slot = size * GAP;
-      var row = { y: y, w: size, from: this.cars.length };
+      var row = { y: y, w: size, from: this.cars.length, small: size < SMALL };
       var lane = vanish + (laneFront - vanish) * (size / front), half = size * 0.36;
       var shift = next() * slot;
       for (var x = shift - slot * 1.4; x < w + slot * 0.2 && left > 0; x += slot) {
@@ -144,48 +149,28 @@
       this.rows.push(row);
       y -= size * STEP;
     }
-    this.sprites = {};
-    this.draw();
+    this.paint();
   };
 
-  // Each row's cars are drawn once at that row's size, then stamped.
-  Yard.prototype.sprite = function (rowIndex, tone, lit) {
-    if (!lit) tone %= this.look.tones.length;
-    var key = rowIndex + (lit ? 'L' : '-' + tone);
-    if (this.sprites[key]) return this.sprites[key];
-    var look = this.look, row = this.rows[rowIndex], w = row.w, scale = w / CAR_W;
-    var depth = Math.pow(Math.min(1, rowIndex / (this.rows.length * 0.55)), 1.25) * 0.94;
-    var pad = Math.ceil(w * 0.1) + 2, ratio = this.ratio;
-    var c = document.createElement('canvas');
-    c.width = Math.ceil((w + pad * 2) * ratio);
-    c.height = Math.ceil((CAR_H * scale + pad * 2) * ratio);
-    var g = c.getContext('2d');
-    g.scale(ratio, ratio);
-    g.translate(pad, pad);
-    g.scale(scale, scale);
-
-    var paint = lit ? look.lit : mix(look.tones[tone], look.far, depth);
-    if (w > 12) {
-      g.fillStyle = lit && look.rim ? 'rgba(255,107,26,.32)' : look.shadow;
-      g.beginPath(); g.ellipse(CAR_W / 2, CAR_H - 6, CAR_W * 0.53, 13, 0, 0, 7); g.fill();
-    }
-    var rim = lit ? look.litRim : (look.rim && w > 16 ? mix(look.rim, look.tones[tone], 0.35) : null);
-    if (rim && w > 16) {
-      g.save(); g.translate(0, -1.15 / scale); g.fillStyle = rim; g.fill(body, 'evenodd'); g.restore();
-    }
-    if (w > 12) {   // glass, seen through the window openings
-      g.fillStyle = lit ? 'rgba(20,12,8,.82)' : mix(look.tones[tone], '#000000', 0.5);
-      g.beginPath(); g.moveTo(30, 47); g.lineTo(62, 15); g.lineTo(186, 15); g.lineTo(215, 47); g.closePath(); g.fill();
-    }
-    g.fillStyle = paint; g.fill(body, 'evenodd');
-    g.fillStyle = lit ? look.litWheel : mix(look.wheel, look.far, depth * 0.85); g.fill(wheels);
-    return (this.sprites[key] = { image: c, pad: pad, w: w + pad * 2, h: CAR_H * scale + pad * 2, paint: paint });
+  // How far a row's color has faded toward the horizon.
+  Yard.prototype.depth = function (rowIndex) {
+    return Math.pow(Math.min(1, rowIndex / (this.rows.length * 0.55)), 1.25) * 0.94;
   };
 
-  Yard.prototype.draw = function () {
-    var c = this.ctx, look = this.look, w = this.w, h = this.h, r, i;
-    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    c.clearRect(0, 0, w, h);
+  /* What never changes between frames, drawn once: the sky, the ground, and
+     the cars at the back that are too small to have a shape. */
+  Yard.prototype.paint = function () {
+    if (!this.rows.length) return;
+    var look = this.look, w = this.w, h = this.h, tones = look.tones.length, self = this, sheet;
+    // Nearer cars are stamped from sheets, and rows of about the same size share one.
+    this.rows.forEach(function (row, i) {
+      if (!sheet || row.w > 40 || sheet.w / row.w > 1.16) sheet = { w: row.w, depth: self.depth(i) };
+      row.sheet = sheet;
+    });
+    var back = this.back = document.createElement('canvas');
+    back.width = this.canvas.width; back.height = this.canvas.height;
+    var c = back.getContext('2d');
+    c.scale(this.ratio, this.ratio);
     var sky = c.createLinearGradient(0, 0, 0, this.horizon + 2);
     sky.addColorStop(0, look.sky[0]); sky.addColorStop(0.62, look.sky[1]); sky.addColorStop(1, look.sky[2]);
     c.fillStyle = sky; c.fillRect(0, 0, w, this.horizon + 2);
@@ -193,37 +178,110 @@
     land.addColorStop(0, look.far); land.addColorStop(1, look.ground);
     c.fillStyle = land; c.fillRect(0, this.horizon + 1, w, h);
 
+    for (var r = this.rows.length - 1; r >= 0 && this.rows[r].small; r--) {
+      var row = this.rows[r], depth = this.depth(r), groups = [];
+      for (var i = row.from; i < row.to; i++) {
+        var tone = this.cars[i].tone % tones;
+        this.speck(groups[tone] || (groups[tone] = new Path2D()), this.cars[i].x, row.y, row.w);
+      }
+      groups.forEach(function (group, tone) { c.fillStyle = mix(look.tones[tone], look.far, depth); c.fill(group); });
+    }
+  };
+
+  // A car at the back: a sliver for the body, and another for the roof.
+  Yard.prototype.speck = function (path, x, y, size) {
+    path.rect(x, y - size * 0.46, size * 0.94, Math.max(size * 0.3, 0.5));
+    if (size > 2.4) path.rect(x + size * 0.14, y - size * 0.6, size * 0.5, size * 0.18);
+  };
+
+  // A sheet has a cell for each tone and one lit, filled in as they're needed.
+  Yard.prototype.openSheet = function (sheet) {
+    var scale = sheet.scale = sheet.w / CAR_W, pad = sheet.pad = Math.ceil(sheet.w * 0.1) + 2;
+    sheet.cw = Math.ceil((sheet.w + pad * 2) * this.ratio);
+    sheet.ch = Math.ceil((CAR_H * scale + pad * 2) * this.ratio);
+    sheet.canvas = document.createElement('canvas');
+    sheet.canvas.width = sheet.cw * 5; sheet.canvas.height = sheet.ch * 2;
+    sheet.pen = sheet.canvas.getContext('2d');
+    sheet.done = {};
+  };
+
+  Yard.prototype.fillCell = function (sheet, cell) {
+    var look = this.look, g = sheet.pen, w = sheet.w, lit = cell === LIT, tone = look.tones[cell], ratio = this.ratio;
+    g.setTransform(ratio * sheet.scale, 0, 0, ratio * sheet.scale, (cell % 5) * sheet.cw + sheet.pad * ratio, Math.floor(cell / 5) * sheet.ch + sheet.pad * ratio);
+    if (w > 12) {
+      g.fillStyle = lit && look.rim ? 'rgba(255,107,26,.32)' : look.shadow;
+      g.beginPath(); g.ellipse(CAR_W / 2, CAR_H - 6, CAR_W * 0.53, 13, 0, 0, 7); g.fill();
+    }
+    var rim = lit ? look.litRim : (look.rim ? mix(look.rim, tone, 0.35) : null);
+    if (rim && w > 16) {
+      g.save(); g.translate(0, -1.15 / sheet.scale); g.fillStyle = rim; g.fill(body, 'evenodd'); g.restore();
+    }
+    if (w > 12) {   // glass, seen through the window openings
+      g.fillStyle = lit ? 'rgba(20,12,8,.82)' : mix(tone, '#000000', 0.5);
+      g.beginPath(); g.moveTo(30, 47); g.lineTo(62, 15); g.lineTo(186, 15); g.lineTo(215, 47); g.closePath(); g.fill();
+    }
+    g.fillStyle = lit ? look.lit : mix(tone, look.far, sheet.depth); g.fill(body, 'evenodd');
+    g.fillStyle = lit ? look.litWheel : mix(look.wheel, look.far, sheet.depth * 0.85); g.fill(wheels);
+    sheet.done[cell] = true;
+  };
+
+  Yard.prototype.stamp = function (cell, car, row, alpha) {
+    var sheet = row.sheet, grow = row.w / sheet.w;
+    if (!sheet.canvas) this.openSheet(sheet);
+    if (!sheet.done[cell]) this.fillCell(sheet, cell);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(sheet.canvas, (cell % 5) * sheet.cw, Math.floor(cell / 5) * sheet.ch, sheet.cw, sheet.ch,
+      car.x - sheet.pad * grow, row.y - (sheet.pad + CAR_H * sheet.scale) * grow, sheet.cw / this.ratio * grow, sheet.ch / this.ratio * grow);
+  };
+
+  // The box around one car, on whole pixels so redrawing it leaves no seam.
+  Yard.prototype.box = function (car) {
+    var row = this.rows[car.row], pad = row.w * 0.12 + 3, ratio = this.ratio;
+    return {
+      left: Math.floor((car.x - pad) * ratio) / ratio, right: Math.ceil((car.x + row.w + pad) * ratio) / ratio,
+      top: Math.floor((row.y - row.w * 0.52 - pad) * ratio) / ratio, bottom: Math.ceil((row.y + pad) * ratio) / ratio
+    };
+  };
+
+  // Draws everything, or only what's inside the given boxes.
+  Yard.prototype.draw = function (boxes) {
+    if (!this.rows.length) return;
+    var c = this.ctx, look = this.look, tones = look.tones.length, self = this, r, i;
+    c.save();
+    c.scale(this.ratio, this.ratio);
+    if (boxes) {
+      c.beginPath();
+      boxes.forEach(function (box) { c.rect(box.left, box.top, box.right - box.left, box.bottom - box.top); });
+      c.clip();
+    }
+    c.clearRect(0, 0, this.w, this.h);
+    c.drawImage(this.back, 0, 0, this.back.width / this.ratio, this.back.height / this.ratio);
+
+    var specks = new Path2D();
+    this.active.forEach(function (car) {
+      var row = self.rows[car.row];
+      if (row.small && car.glow > 0.5) self.speck(specks, car.x, row.y, Math.max(row.w, 2.2));
+    });
+    c.fillStyle = look.lit; c.fill(specks);
+
     for (r = this.rows.length - 1; r >= 0; r--) {
-      var row = this.rows[r], size = row.w, small = size < 5;
+      var row = this.rows[r];
+      if (row.small) continue;
       for (i = row.from; i < row.to; i++) {
         var car = this.cars[i];
-        if (small) {
-          c.fillStyle = car.glow > 0.5 ? look.lit : this.farPaint(r, car.tone);
-          var s = car.glow > 0.5 ? Math.max(size, 2.2) : size;
-          c.fillRect(car.x, row.y - s * 0.46, s * 0.94, Math.max(s * 0.3, 0.5));
-          if (size > 2.4) c.fillRect(car.x + s * 0.14, row.y - s * 0.6, s * 0.5, s * 0.18);
-          continue;
-        }
-        if (car.glow < 1) this.stamp(this.sprite(r, car.tone, false), car, row, 1);
-        if (car.glow > 0) this.stamp(this.sprite(r, 0, true), car, row, car.glow);
+        if (boxes && !this.touches(car, row, boxes)) continue;
+        if (car.glow < 1) this.stamp(car.tone % tones, car, row, 1);
+        if (car.glow > 0) this.stamp(LIT, car, row, car.glow);
       }
     }
-    c.globalAlpha = 1;
+    c.restore();
   };
 
-  Yard.prototype.farPaint = function (r, tone) {
-    tone %= this.look.tones.length;
-    var key = 'f' + r + '-' + tone;
-    if (!this.sprites[key]) {
-      var depth = Math.pow(Math.min(1, r / (this.rows.length * 0.55)), 1.25) * 0.94;
-      this.sprites[key] = mix(this.look.tones[tone], this.look.far, depth);
-    }
-    return this.sprites[key];
-  };
-
-  Yard.prototype.stamp = function (sprite, car, row, alpha) {
-    this.ctx.globalAlpha = alpha;
-    this.ctx.drawImage(sprite.image, car.x - sprite.pad, row.y - sprite.h + sprite.pad, sprite.w, sprite.h);
+  Yard.prototype.touches = function (car, row, boxes) {
+    var pad = row.w * 0.12 + 3;
+    return boxes.some(function (box) {
+      return car.x - pad < box.right && car.x + row.w + pad > box.left && row.y - row.w * 0.52 - pad < box.bottom && row.y + pad > box.top;
+    });
   };
 
   /* Light up `count` cars. The same seed always picks the same cars. A few
@@ -232,6 +290,7 @@
     this.wanted = { count: count, seed: seed || 'one' };
     var next = random(hash(String(this.wanted.seed))), cars = this.cars, picked = {}, list = [], self = this;
     count = Math.min(count, cars.length);
+    if (!cars.length) return;   // not drawn yet: begin() comes back for it
     var add = function (index) { if (!picked[index]) { picked[index] = 1; list.push(index); return true; } };
     var near = this.rows.filter(function (row, i) { return i > 0 && row.w > 34; });
     var close = Math.min(count, Math.max(1, Math.round(count * 0.04) + 2));
@@ -269,7 +328,7 @@
   Yard.prototype.dress = function (look) {
     if (this.look === LOOKS[look]) return;
     this.look = LOOKS[look];
-    this.sprites = {};
+    this.paint();
     this.draw();
   };
   Yard.prototype.relight = function () { if (this.wanted) this.light(this.wanted.count, this.wanted.seed); };
@@ -277,28 +336,30 @@
   Yard.prototype.show = function (list) {
     var goals = {}, self = this, start = null;
     list.forEach(function (i) { goals[i] = 1; });
-    this.lit = list;
-    this.cars.forEach(function (car, i) {
+    this.active = this.cars.filter(function (car, i) {
       car.goal = goals[i] ? 1 : 0;
       car.start = car.glow;
       car.wait = car.goal ? (car.x / self.w) * 420 : 0;   // sweeps left to right
+      return car.goal || car.glow;
     });
+    // With only a few cars changing, redraw just the spots they're in.
+    var boxes = this.active.length < 15 ? this.active.map(this.box, this) : null;
     cancelAnimationFrame(this.frame);
     if (this.still || document.hidden) {
-      this.cars.forEach(function (car) { car.glow = car.goal; });
-      this.draw();
+      this.active.forEach(function (car) { car.glow = car.goal; });
+      this.draw(boxes);
       return;
     }
     var tick = function (now) {
       if (start === null) start = now;
       var busy = false, t = now - start;
-      self.cars.forEach(function (car) {
+      self.active.forEach(function (car) {
         if (car.glow === car.goal) return;
         var p = Math.max(0, Math.min(1, (t - car.wait) / (car.goal ? 260 : 200)));
         car.glow = p >= 1 ? car.goal : car.start + (car.goal - car.start) * p;
         if (p < 1) busy = true;
       });
-      self.draw();
+      self.draw(boxes);
       if (busy) self.frame = requestAnimationFrame(tick);
     };
     this.frame = requestAnimationFrame(tick);

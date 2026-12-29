@@ -140,11 +140,6 @@ time, .num { font-variant-numeric: tabular-nums; }
   .fold-button { display: inline-flex; }
   .fold:not(.open) { display: none; }
 }
-@media (scripting: none) {
-  .fold-button { display: none; }
-  .fold:not(.open) { display: block; }
-  .picker.fold:not(.open) { display: grid; }
-}
 
 /* ---- Form fields ---- */
 .field { display: grid; gap: 7px; min-width: 0; align-content: start; }
@@ -293,7 +288,8 @@ input[type="checkbox"]:checked {
 
 /* ---- The yard picture (drawn by yard.js) ---- */
 .yard { position: relative; overflow: hidden; pointer-events: none; }
-.yard canvas { position: absolute; inset: 0; width: 100%; height: 100%; animation: yard-in .9s var(--ease) both; }
+.yard canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.yard canvas.drawn { opacity: 1; animation: yard-in .7s var(--ease); }
 @keyframes yard-in { from { opacity: 0; } }
 
 /* ---- One-task pages: log in, sign up, reset, waitlist, shared link, errors ----
