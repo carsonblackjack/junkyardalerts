@@ -99,8 +99,9 @@ def create_app():
     app.register_blueprint(routes)
 
     @app.errorhandler(404)
+    @app.errorhandler(405)  # a form's address, opened like a page
     def not_found(error):
-        return render_template("error_404.html"), 404
+        return render_template("error_404.html"), error.code
 
     @app.errorhandler(500)
     def server_error(error):

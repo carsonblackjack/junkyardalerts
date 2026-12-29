@@ -184,7 +184,8 @@ def ask_to_log_in():
     """Send someone to log in, and remember the page they wanted so they
     land there afterwards."""
     if request.method == "GET" and not request.path.startswith("/api/"):
-        session["after_login"] = request.full_path.rstrip("?")
+        # A download would leave them sitting on the log-in page.
+        session["after_login"] = request.full_path.rstrip("?").replace("/explore/export", "/explore", 1)
     return redirect(url_for("routes.login"))
 
 
@@ -382,6 +383,8 @@ def register():
             flash("You're in. Tell us the first car to watch for.", "success")
         return redirect(url_for("routes.dashboard"))
 
+    if "user_id" in session:
+        return redirect(url_for("routes.dashboard"))
     return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
 
@@ -409,6 +412,8 @@ def login():
             return redirect(url_for("routes.dashboard"))
         return redirect(wanted_page or url_for("routes.dashboard"))
 
+    if "user_id" in session:
+        return redirect(url_for("routes.dashboard"))
     return render_template("login.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
 
