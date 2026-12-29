@@ -126,6 +126,9 @@ def create_app():
         if response.status_code == 200 and request.endpoint == "static":
             if "v" in request.args or request.path.startswith("/static/fonts/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            # Mail apps ask before using a font from another site.
+            if request.path.startswith("/static/fonts/"):
+                response.headers["Access-Control-Allow-Origin"] = "*"
         return response
 
     return app

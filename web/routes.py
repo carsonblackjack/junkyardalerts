@@ -77,17 +77,13 @@ from database.database import (
     use_reset_token,
 )
 from local_time import today
-from notifications.notifier import (
-    ALERT_EMAIL_TO,
-    WEBSITE_URL,
-    render_outreach_html,
-    render_waitlist_confirm_html,
+from notifications.emails import (
     render_invite_email_html,
+    render_outreach_html,
     render_password_reset_html,
-    send_email,
-    try_email,
-    unsubscribe_link,
+    render_waitlist_confirm_html,
 )
+from notifications.notifier import ALERT_EMAIL_TO, WEBSITE_URL, send_email, try_email, unsubscribe_link
 from web import presenters
 from web.outreach import (
     AREAS,
@@ -1097,7 +1093,8 @@ def build_outreach_plan(form):
     described = describe_search(plan["make"], plan["model"], plan["year_from"], plan["year_to"], plan["count"])
     verb = "is" if plan["count"] == 1 else "are"
     plan["subject"] = f"{described} {verb} in {area_label} yards"
-    plan["headline"] = f"{described} in {area_label} yards"
+    # Without the years, which the summary right below it gives.
+    plan["headline"] = f"{describe_search(plan['make'], plan['model'], '', '', plan['count'])} in {area_label} yards"
     plan["summary"] = f"There {verb} {described} in {area_label} yards right now."
 
     if plan["count"] == 0:
@@ -1143,7 +1140,7 @@ def _outreach_email_parts(plan, join_url, unsubscribe_url, test=False):
         f"Sign up and see where they are: {join_url}\n\n"
         f"You are getting this because you showed interest in cars at Idaho junkyards. Sent by YardWatch, {address}"
     )
-    html = render_outreach_html(plan["headline"], plan["summary"], join_url, address, test=test)
+    html = render_outreach_html(plan["headline"], plan["summary"], join_url, address, lit=plan["count"], test=test)
     return text, html
 
 
@@ -1239,7 +1236,7 @@ def admin_outreach():
 
         if plan.get("car_ok"):
             address = MAILING_ADDRESS or "[mailing address not set]"
-            preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address)
+            preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address, lit=plan["count"])
 
     prospects = get_prospects(100)
     return render_template(

@@ -8,23 +8,18 @@ load_dotenv()
 start_error_reports()
 
 from database.database import get_active_user_ids_since, get_users_for_notifications, initialize_database
-from notifications.notifier import (
-    WEBSITE_URL,
-    render_feedback_request_html,
-    render_win_back_html,
-    try_email,
-    unsubscribe_link,
-)
+from notifications.emails import render_feedback_request_html, render_win_back_html
+from notifications.notifier import WEBSITE_URL, try_email, unsubscribe_link
 
 FEEDBACK_BODY = (
-    "You've been using YardWatch this past week - got a minute to tell us how it's going? "
-    "Good, bad, confusing, missing - all of it helps.\n\n"
+    "You've been using YardWatch this past week. Got a minute to tell us how it's going? "
+    "Good, bad, confusing, missing: all of it helps.\n\n"
     f"{WEBSITE_URL}/feedback"
 )
 
 WIN_BACK_BODY = (
-    "Haven't seen you on YardWatch this past week. Your watchlist is still running in the "
-    "background, checking every yard for you - log back in to see what's turned up."
+    "You haven't been by this past week, but your watchlist is still running. We're checking "
+    "every yard for you, so log in and see what's turned up."
 )
 
 
@@ -49,7 +44,7 @@ def send_weekly_digest():
             )
         else:
             win_backs += try_email(
-                user["email"], "We miss you at YardWatch", WIN_BACK_BODY, unsubscribe_url,
+                user["email"], "We're still watching for your cars", WIN_BACK_BODY, unsubscribe_url,
                 html_body=render_win_back_html(),
             )
 

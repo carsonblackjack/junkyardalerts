@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 
 import sentry_sdk
 
-from notifications.notifier import render_resync_report_html, try_email
+from notifications.emails import render_resync_report_html
+from notifications.notifier import try_email
 from scrape_job import build_yards, run_scrape
 
 # A full scrape takes minutes (it pauses between every make so it doesn't

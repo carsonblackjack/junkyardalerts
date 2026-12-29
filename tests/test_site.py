@@ -20,6 +20,7 @@ os.environ.update(
 
 import database.database as db
 import weekly_digest
+from notifications.emails import MOST_LIT, render_outreach_html
 from scrape_job import run_scrape
 from web import create_app, routes
 
@@ -103,7 +104,7 @@ class SiteTest(unittest.TestCase):
 
 
 class AlertTests(SiteTest):
-    MATCH, FIND = "YardWatch: 1 watchlist match found", "YardWatch: 1 new vehicle found"
+    MATCH, FIND = "A 2004 Subaru Outback just came in", "1 new car just came in"
 
     def test_a_new_car_is_emailed_once(self):
         self.sign_up().post("/watchlist/add", data={"make": "SUBARU", "year_from": "2003", "year_to": "2007"})
@@ -126,14 +127,14 @@ class AlertTests(SiteTest):
         # Once it works again, they get the car they missed along with the new one.
         self.failing = set()
         self.check(boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"))
-        self.assertEqual(self.sent_to("dana@example.com"), ["YardWatch: 2 new vehicles found"])
+        self.assertEqual(self.sent_to("dana@example.com"), ["2 new cars just came in"])
         self.assertEqual(self.sent_to("riley@example.com"), [self.FIND])
 
     def test_alerts_follow_each_persons_settings(self):
         browser = self.sign_up()
         browser.post("/settings", data={"notify_recently_found": "on", "preferred_yards": NAMPA})
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"), nampa=FakeYard("1999 HONDA CIVIC"))
-        self.assertIn("1999 HONDA CIVIC", self.emails[0]["text"])
+        self.assertIn("Row 12, Jalopy Jungle Nampa: 1999 Honda Civic", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), [self.FIND])
 
         # Alerts that were off don't pile up and arrive when they're turned on.
@@ -183,19 +184,37 @@ class AlertTests(SiteTest):
         self.sign_up()
         self.check(boise=FakeYard(cars=[car("2004 SUBARU <b>OUTBACK</b>", row=str(row)) for row in range(500)]))
         email = next(email for email in self.emails if email["to"] == "dana@example.com")
-        self.assertEqual(email["subject"], "YardWatch: 500 new vehicles found")
+        self.assertEqual(email["subject"], "500 new cars just came in")
         self.assertIn("And 450 more on YardWatch.", email["html"])
         self.assertIn("/unsubscribe/", email["html"])
         self.assertLess(len(email["html"]), 80_000)
-        self.assertNotIn("<b>", email["html"])  # what a yard's site says is text, never HTML
+        self.assertNotIn("<b>", email["html"].lower())  # what a yard's site says is text, never HTML
+
+    def test_your_matches_stand_out_in_the_list_of_new_cars(self):
+        self.sign_up().post("/watchlist/add", data={"make": "SUBARU", "model": "OUTBACK"})
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"), nampa=FakeYard("2006 SUBARU OUTBACK"))
+        matches, finds = (email for email in self.emails if email["to"] == "dana@example.com")
+        self.assertEqual(matches["subject"], "2 Subaru Outbacks just came in")
+        self.assertNotIn("Civic", matches["html"])
+        self.assertEqual(finds["subject"], "3 new cars just came in")
+        for email in (matches, finds):  # two orange plates, and two cars lit up in the picture
+            self.assertEqual(email["html"].count('class="cut" align="center" width="60"'), 2)
+            self.assertIn("/static/email/yard-2.jpg", email["html"])
+            self.assertIn("Unsubscribe from everything", email["html"])
+
+    def test_every_picture_an_email_can_show_exists(self):
+        for lit in range(MOST_LIT + 2):
+            picture = re.search(r"/static/email/[\w.-]+", render_outreach_html("", "", "", "", lit=lit))[0]
+            with self.app.test_client().get(picture) as response:
+                self.assertEqual(response.status_code, 200)
 
     def test_the_daily_summary_counts_the_whole_day(self):
         self.sign_up()
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
         self.sent_to("dana@example.com")
         self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK"))
-        self.assertIn("1 new vehicle since yesterday. We checked 1 this morning.", self.emails[0]["text"])
-        self.assertEqual(self.sent_to("dana@example.com"), ["YardWatch Daily Summary"])
+        self.assertIn("We checked 1 car this morning.", self.emails[0]["text"])
+        self.assertEqual(self.sent_to("dana@example.com"), ["1 new car since yesterday"])
 
     def test_the_weekly_email_knows_who_visited(self):
         browser = self.sign_up()
@@ -212,7 +231,7 @@ class AlertTests(SiteTest):
 
         weekly_digest.send_weekly_digest()
         self.assertEqual(self.sent_to("dana@example.com"), ["How's YardWatch working for you?"])
-        self.assertEqual(self.sent_to("riley@example.com"), ["We miss you at YardWatch"])
+        self.assertEqual(self.sent_to("riley@example.com"), ["We're still watching for your cars"])
 
 
 class SearchTests(SiteTest):

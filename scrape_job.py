@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import sentry_sdk
 
+from car_names import count_of
 from database.database import (
     ALERT_MARKERS,
     SPOTTED_EXPIRY_DAYS,
@@ -19,15 +20,15 @@ from database.database import (
     update_yard_sync,
 )
 from local_time import today
-from notifications.notifier import (
-    ALERT_EMAIL_TO,
-    list_vehicles_text,
+from notifications.emails import (
+    cars_text,
+    finds_title,
+    matches_title,
     render_daily_summary_html,
     render_recently_found_html,
     render_watchlist_matches_html,
-    try_email,
-    unsubscribe_link,
 )
+from notifications.notifier import ALERT_EMAIL_TO, try_email, unsubscribe_link
 from scraper.jalopy import ALL_MAKES as JALOPY_MAKES, YARD_LOCATIONS as JALOPY_LOCATIONS, JalopyScraper
 from scraper.trusty_pap import ALL_MAKES as TRUSTY_MAKES, TrustyPapScraper
 
@@ -146,12 +147,12 @@ def send_alerts():
     newest = max(vehicle["id"] for vehicle in vehicles)
 
     kinds = [
-        ("matches", "notify_watchlist_matches", "watchlist match", "watchlist matches", render_watchlist_matches_html),
-        ("finds", "notify_recently_found", "new vehicle", "new vehicles", render_recently_found_html),
+        ("matches", "notify_watchlist_matches", matches_title, render_watchlist_matches_html),
+        ("finds", "notify_recently_found", finds_title, render_recently_found_html),
     ]
     sent = failed = 0
     for user in users:
-        for kind, setting, one, many, render_html in kinds:
+        for kind, setting, title, render_html in kinds:
             marker = user[ALERT_MARKERS[kind]]
             if marker is None or marker >= newest:
                 continue
@@ -160,16 +161,18 @@ def send_alerts():
             if user[setting]:
                 yards = user["preferred_yards"]
                 found = [v for v in vehicles if v["id"] > marker and (not yards or v["yard"] in yards)]
-            if found and kind == "matches":
+            if found:
                 watchlist = get_watchlist(user["id"])
-                found = [v for v in found if any(vehicle_matches_watchlist_item(v, *watch[1:]) for watch in watchlist)]
+                found = [{**v, "mine": any(vehicle_matches_watchlist_item(v, *watch[1:]) for watch in watchlist)} for v in found]
+            if kind == "matches":
+                found = [v for v in found if v["mine"]]
 
             # The marker moves first, so two checks at once can't both send it.
             if not move_alert_marker(user["id"], kind, marker, newest) or not found:
                 continue
             if try_email(
-                user["email"], f"YardWatch: {len(found)} {one if len(found) == 1 else many} found",
-                list_vehicles_text(found), unsubscribe_link(user["unsubscribe_token"]), html_body=render_html(found),
+                user["email"], title(found), cars_text(found), unsubscribe_link(user["unsubscribe_token"]),
+                html_body=render_html(found),
             ):
                 sent += 1
             else:
@@ -182,12 +185,12 @@ def send_daily_summary(listed):
     """The once-a-day email about the yards as a whole. Returns (sent, failed)."""
     counts_by_yard = get_inventory_counts_by_yard()
     found = count_vehicles_found_since(str(today() - timedelta(days=1)))
-    headline = f"{found:,} new vehicle{'' if found == 1 else 's'} since yesterday. We checked {listed:,} this morning."
-    body = f"{headline}\n\nCurrent inventory:\n" + "\n".join(f"{yard}: {count} vehicles" for yard, count in counts_by_yard)
-    html_body = render_daily_summary_html(counts_by_yard, headline)
+    title = f"{count_of(found, 'new car')} since yesterday" if found else "No new cars since yesterday"
+    body = f"{title}. We checked {count_of(listed, 'car')} this morning.\n\n" + "\n".join(f"{yard}: {count:,}" for yard, count in sorted(counts_by_yard))
+    html_body = render_daily_summary_html(counts_by_yard, title, listed)
 
     results = [
-        try_email(user["email"], "YardWatch Daily Summary", body, unsubscribe_link(user["unsubscribe_token"]), html_body=html_body)
+        try_email(user["email"], title, body, unsubscribe_link(user["unsubscribe_token"]), html_body=html_body)
         for user in get_users_for_notifications() if user["notify_daily_summary"]
     ]
     return results.count(True), results.count(False)

@@ -5,8 +5,8 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+from car_names import car_name, count_of, display_make, display_model, vehicle_noun
 from local_time import today
-from web.outreach import display_make, display_model, pluralize, vehicle_noun
 
 YARD_COMPANIES = ("Jalopy Jungle",)
 YARD_CITIES = {"Trusty Pick-A-Part": "Caldwell"}
@@ -15,11 +15,6 @@ NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "
 
 
 # ---- Cars ----
-
-def car_name(make, model=""):
-    """"Subaru Outback", or just "Subaru" with no model."""
-    return f"{display_make(make)} {display_model(model)}".strip()
-
 
 def watch_name(make, model=""):
     """"Subaru Outback", or "Any Subaru" when a watch covers every model."""
@@ -81,11 +76,6 @@ def curly(text):
     straight one. Some of the same sentences go out in emails and texts, and
     plain characters are safer there."""
     return re.sub(r"(?<=\w)'(?=(?:s|t|re|ve|ll|d|m)\b)", "’", text or "")
-
-
-def count_of(number, noun):
-    """"1 match", "1,204 matches"."""
-    return f"{number:,} {noun if number == 1 else pluralize(noun)}"
 
 
 # ---- Yards ----
