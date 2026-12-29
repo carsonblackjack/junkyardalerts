@@ -29,11 +29,12 @@
     sign.querySelector('.plate i').textContent = find.car.row;
     sign.querySelector('.sign-text b').textContent = find.car.name;
     sign.querySelector('.sign-text span').textContent = find.city + ', found ' + find.car.found.replace(/^[TY]/, function (letter) { return letter.toLowerCase(); });
-    sign.style.setProperty('--x', at.x + 'px');
-    sign.style.setProperty('--y', at.y + 'px');
     sign.hidden = false;
-    // Keep the sign on the page: hang it the other way near the right edge.
-    sign.classList.toggle('flip', at.x + sign.offsetWidth - 20 > picture.w);
+    // The sign slides over to stay on the page. Its pole stays on the car.
+    var left = Math.max(12, Math.min(at.x - 34, picture.w - sign.offsetWidth - 12));
+    sign.style.setProperty('--x', left + 'px');
+    sign.style.setProperty('--y', at.y + 'px');
+    sign.style.setProperty('--pole', at.x - left - 1 + 'px');
     turn++;
   }
   function run() {

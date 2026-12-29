@@ -211,7 +211,7 @@
   /* ---- Explore: changing a filter swaps in the new results ---- */
   var filters = document.getElementById('filters'), results = document.getElementById('results');
   if (filters && results) {
-    var latest = 0;
+    var latest = 0, address = function () { return location.pathname + location.search; }, shown = address();
     var show = function () {
       var query = new URLSearchParams();
       new FormData(filters).forEach(function (value, name) {
@@ -230,12 +230,14 @@
         });
         results.removeAttribute('aria-busy');
         history.pushState(null, '', url);
+        shown = address();
       }).catch(function () { if (mine === latest) location.href = url; });
     };
     // The sort menu sits beside the results but belongs to this form.
     document.addEventListener('change', function (event) { if (event.target.form === filters) show(); });
     filters.addEventListener('submit', function (event) { event.preventDefault(); show(); });
-    window.addEventListener('popstate', function () { location.reload(); });
+    // Back and Forward. "Skip to content" lands here too, and must not reload.
+    window.addEventListener('popstate', function () { if (address() !== shown) location.reload(); });
     var picked = filters.querySelector('.yard-chips input:checked');
     if (picked && picked.value) picked.parentNode.scrollIntoView({ block: 'nearest', inline: 'center' });
 
