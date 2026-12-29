@@ -1,6 +1,6 @@
 /* Signed-in pages: bright mode, short messages, "are you sure?", settings
-   that save themselves, editing a watch, checking off cars, and Explore's
-   live filters. */
+   that save themselves, editing a watch, checking off cars, the feedback
+   form, and Explore's live filters. */
 (function () {
   'use strict';
 
@@ -274,6 +274,34 @@
   document.addEventListener('click', function (event) {
     if (window.caches && event.target.closest && event.target.closest('a[href="/logout"]')) caches.delete('walk');
   });
+
+  /* ---- Feedback: what you've written stays on this device until it's sent ---- */
+  var letter = document.getElementById('feedback');
+  if (letter) {
+    var draft = 'yw-feedback-' + letter.dataset.draft;
+    var keepDraft = function () {
+      var words = {};
+      new FormData(letter).forEach(function (value, name) { if (value) words[name] = value; });
+      try { localStorage.setItem(draft, JSON.stringify(words)); } catch (error) { /* lasts for this page */ }
+    };
+    try {
+      if (letter.matches('form')) {
+        var words = JSON.parse(localStorage.getItem(draft)) || {};
+        Object.keys(words).forEach(function (name) { if (letter.elements[name]) letter.elements[name].value = words[name]; });
+      } else localStorage.removeItem(draft);
+    } catch (error) { /* nothing kept */ }
+    letter.addEventListener('input', keepDraft);
+
+    // A second tap on a number takes it back.
+    letter.querySelectorAll('.score').forEach(function (score) {
+      var picked = score.querySelector('input:checked');
+      score.addEventListener('click', function (event) {
+        if (!event.target.matches('input')) return;
+        if (event.target === picked) { picked.checked = false; picked = null; keepDraft(); }
+        else picked = event.target;
+      });
+    });
+  }
 
   /* ---- Explore: changing a filter swaps in the new results ---- */
   var filters = document.getElementById('filters'), results = document.getElementById('results');

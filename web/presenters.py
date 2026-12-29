@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from car_names import car_name, count_of, display_make, display_model, row_order, vehicle_noun
-from local_time import today
+from local_time import local_day, today
 
 YARD_COMPANIES = ("Jalopy Jungle",)
 YARD_CITIES = {"Trusty Pick-A-Part": "Caldwell"}
@@ -269,6 +269,65 @@ def demand_rows(rows):
 def search_rows(rows):
     """Searches as (name, note, count), for a ranked list."""
     return [(f"“{query.lower()}”", "", count) for query, count in rows]
+
+
+# ---- Feedback ----
+
+# The questions on the Feedback page. One with a scale is answered from 1 to
+# "top", the rest in the person's own words. "label" is what the answer goes by
+# in the owner's email and on the admin page.
+FEEDBACK_QUESTIONS = (
+    {
+        "name": "useful", "label": "How useful", "ask": "How useful has it been for finding what you’re after?",
+        "top": 5, "scale": "1 is not useful, 5 is extremely useful.",
+    },
+    {"name": "broke", "label": "What broke", "ask": "Did anything break, or not work the way you expected?"},
+    {"name": "confusing", "label": "What was confusing", "ask": "Was anything confusing or hard to figure out?"},
+    {"name": "missing", "label": "What’s missing", "ask": "What’s missing? What would make you use this more?"},
+    {
+        "name": "recommend", "label": "Would recommend it", "ask": "How likely are you to recommend YardWatch to another car person?",
+        "top": 10, "scale": "1 is not at all likely, 10 is extremely likely.",
+    },
+    {"name": "other", "label": "Anything else", "ask": "Anything else you want to tell us?"},
+)
+
+
+def read_feedback(form):
+    """The answer to each question on the Feedback page, or None if it was skipped."""
+    answers = {}
+    for question in FEEDBACK_QUESTIONS:
+        answer = form.get(question["name"], "").replace("\r\n", "\n").replace("\0", "").strip()[:5000]
+        if "top" in question:
+            answer = int(answer) if re.fullmatch("[1-9][0-9]?", answer) and int(answer) <= question["top"] else None
+        answers[question["name"]] = answer or None
+    return answers
+
+
+def feedback_lines(answers):
+    """The questions they did answer: [("How useful", "4 of 5"), ...]."""
+    return [
+        (question["label"], f"{answers[question['name']]} of {question['top']}" if "top" in question else answers[question["name"]])
+        for question in FEEDBACK_QUESTIONS if answers[question["name"]]
+    ]
+
+
+def build_feedback(rows):
+    """What people sent, for the admin page, and the average answer to each
+    question with a scale."""
+    names = [question["name"] for question in FEEDBACK_QUESTIONS]
+    notes = []
+    for email, joined, watches, sent_at, *answers in rows:
+        answers = dict(zip(names, answers))
+        notes.append({
+            "email": email, "joined": joined, "watches": watches, "sent_on": local_day(sent_at),
+            "answers": answers, "lines": feedback_lines(answers),
+        })
+    averages = []
+    for question in FEEDBACK_QUESTIONS:
+        scores = [note["answers"][question["name"]] for note in notes if "top" in question and note["answers"][question["name"]]]
+        if scores:
+            averages.append({**question, "average": sum(scores) / len(scores), "count": len(scores)})
+    return notes, averages
 
 
 # ---- Explore ----

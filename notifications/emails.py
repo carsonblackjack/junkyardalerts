@@ -338,3 +338,14 @@ def render_resync_report_html(stats):
     body += "".join(_text(f'<b class="t1" style="color:{TEXT};">Trouble:</b> {escape(problem).replace("&#x27;", "’")}') for problem in stats["problems"])
     title = f"{count_of(stats['new_count'], 'new car')}." if stats["new_count"] else "Nothing new this time."
     return _email(title, body, ("Open the admin page", f"{WEBSITE_URL}/admin"), preview=checked)
+
+
+def render_feedback_html(sender, answers):
+    """Someone filled in the Feedback page. `answers` is [(label, answer), ...]."""
+    rows = "".join(f"""
+<tr><td class="t1 line" style="padding:14px 0 16px; border-top:1px solid {GRAY}; font-family:{BODY}; font-size:18px; line-height:1.5; color:{TEXT};"><span class="t3" style="font-size:15px; color:{TEXT_3};">{escape(label)}</span><br>{escape(answer).replace(chr(10), "<br>")}</td></tr>""" for label, answer in answers)
+    return _email(
+        "Someone sent feedback.", _text(f"From {escape(sender)}.") + _table(rows), ("Open the admin page", f"{WEBSITE_URL}/admin#feedback"),
+        preview=escape(f"{answers[0][0]}: {answers[0][1]}"[:120]),
+        why="Reply to this email to write back to them. They’ll see the address you send it from.<br>",
+    )

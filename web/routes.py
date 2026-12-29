@@ -36,6 +36,7 @@ from database.database import (
     get_distinct_years,
     get_explore_vehicle_count,
     get_explore_vehicles,
+    get_feedback,
     get_inventory_counts_by_yard,
     get_make_counts,
     get_matches_grouped,
@@ -68,6 +69,7 @@ from database.database import (
     log_search,
     redeem_invite_code,
     remove_watchlist_item,
+    save_feedback,
     search_vehicles,
     set_admin_status,
     set_spotted,
@@ -82,6 +84,7 @@ from database.database import (
 from car_shapes import car_shape, shapes_text
 from local_time import local_day, today
 from notifications.emails import (
+    render_feedback_html,
     render_invite_email_html,
     render_outreach_html,
     render_password_reset_html,
@@ -228,7 +231,7 @@ def spotted_cutoff():
 def ask_to_log_in():
     """Send someone to log in, and remember the page they wanted so they
     land there afterwards."""
-    if request.method == "GET" and not request.path.startswith("/api/"):
+    if "GET" in request.url_rule.methods and not request.path.startswith("/api/"):
         # A download would leave them sitting on the log-in page.
         session["after_login"] = request.full_path.rstrip("?").replace("/explore/export", "/explore", 1)
     return redirect(url_for("routes.login"))
@@ -565,10 +568,26 @@ def eula():
     return render_template("eula.html")
 
 
-@routes.route("/feedback")
+@routes.route("/feedback", methods=["GET", "POST"])
 @login_required
 def feedback():
-    return render_template("feedback.html")
+    email = get_user_by_id(session["user_id"])[1]
+    if request.method == "POST":
+        answers = presenters.read_feedback(request.form)
+        lines = presenters.feedback_lines(answers)
+        if lines:
+            now = datetime.now(timezone.utc)
+            sent_today = save_feedback(session["user_id"], now.isoformat(), (now - timedelta(days=1)).isoformat(), **answers)
+            # They're all on the admin page. This keeps one person from filling the owner's inbox.
+            if ALERT_EMAIL_TO and sent_today <= 5:
+                try_email(
+                    ALERT_EMAIL_TO, f"YardWatch feedback from {email}",
+                    "\n\n".join(f"{label}:\n{answer}" for label, answer in lines) + "\n\nReply to this email to write back to them.",
+                    include_link_footer=False, html_body=render_feedback_html(email, lines), reply_to=email,
+                )
+            return redirect(url_for("routes.feedback", sent=1))
+        flash("Answer at least one question, then send it.", "error")
+    return render_template("feedback.html", questions=presenters.FEEDBACK_QUESTIONS, email=email, sent="sent" in request.args)
 
 
 @routes.route("/privacy")
@@ -886,6 +905,7 @@ def admin():
             unmet_watchlist_demand=presenters.demand_rows(get_unmet_watchlist_demand()),
             invite_codes=get_invite_codes(),
         )
+        context["feedback"], context["feedback_averages"] = presenters.build_feedback(get_feedback())
 
     return render_template("admin.html", **context)
 

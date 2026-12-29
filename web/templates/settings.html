@@ -98,9 +98,9 @@
   <section class="setting">
     <div>
       <h2>Delete account</h2>
-      <p>Deletes your account, your watchlist, and your spotted marks for good.</p>
+      <p>Deletes your account and everything in it for good: your watchlist, your spotted marks, and any feedback you’ve sent.</p>
     </div>
-    <form method="post" action="{{ url_for('routes.account_delete') }}" data-ask="Delete your account?" data-ask-text="This permanently deletes your account, your watchlist, and your spotted marks. There’s no undoing it." data-ask-yes="Delete my account" data-ask-no="Keep it" data-ask-bad>
+    <form method="post" action="{{ url_for('routes.account_delete') }}" data-ask="Delete your account?" data-ask-text="This permanently deletes your watchlist, your spotted marks, and any feedback you’ve sent. There’s no undoing it." data-ask-yes="Delete my account" data-ask-no="Keep it" data-ask-bad>
       <button class="btn bad" type="submit">Delete my account</button>
     </form>
   </section>

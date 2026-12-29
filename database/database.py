@@ -280,6 +280,22 @@ def initialize_database():
         )
     """)
 
+    # What people send from the Feedback page. A question they skipped is NULL.
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS feedback (
+            {id_column},
+            user_id INTEGER NOT NULL,
+            sent_at TEXT NOT NULL,
+            useful INTEGER,
+            broke TEXT,
+            confusing TEXT,
+            missing TEXT,
+            recommend INTEGER,
+            other TEXT,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    """)
+
     # The owner always gets super-admin access (analytics, and granting admin
     # to others). Their address is a setting on the server, never in the code.
     # The database remembers it, so an owner who already has access keeps it
@@ -572,7 +588,7 @@ def get_invite_codes():
 
 def delete_user_account(user_id, forget_email=True):
     """Permanently delete a user and everything tied to their account -
-    watchlist, spotted marks, log-in history, and the account itself.
+    watchlist, spotted marks, feedback, log-in history, and the account itself.
     Postgres won't delete a user while any of these rows still point at
     them, so they go first. Doesn't touch search_log, since that's never
     linked to a user in the first place.
@@ -586,7 +602,7 @@ def delete_user_account(user_id, forget_email=True):
     cursor.execute(_q("SELECT email FROM users WHERE id = ? AND is_super_admin = 0"), (user_id,))
     user = cursor.fetchone()
     if user:
-        for table in ("watchlist", "spotted", "login_log", "password_reset_tokens"):
+        for table in ("watchlist", "spotted", "feedback", "login_log", "password_reset_tokens"):
             cursor.execute(_q(f"DELETE FROM {table} WHERE user_id = ?"), (user_id,))
         cursor.execute(_q("DELETE FROM users WHERE id = ?"), (user_id,))
         if forget_email:
@@ -1749,6 +1765,46 @@ def set_spotted(user_id, vehicle_id, spotted_at):
     conn.close()
 
     return in_yard
+
+
+def save_feedback(user_id, sent_at, day_ago, useful, broke, confusing, missing, recommend, other):
+    """Save what someone sent from the Feedback page. Returns how many they've
+    sent since day_ago, counting this one."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        INSERT INTO feedback (user_id, sent_at, useful, broke, confusing, missing, recommend, other)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """), (user_id, sent_at, useful, broke, confusing, missing, recommend, other))
+    cursor.execute(_q("SELECT COUNT(*) FROM feedback WHERE user_id = ? AND sent_at > ?"), (user_id, day_ago))
+    sent_today = cursor.fetchone()[0]
+
+    conn.commit()
+    conn.close()
+
+    return sent_today
+
+
+def get_feedback(limit=200):
+    """Return the latest feedback, newest first, with who sent it, when they
+    joined, and how many cars they're watching for:
+    [(email, joined, watch_count, sent_at, useful, broke, confusing, missing, recommend, other), ...]."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        SELECT u.email, u.created_at, (SELECT COUNT(*) FROM watchlist w WHERE w.user_id = u.id), f.sent_at,
+               f.useful, f.broke, f.confusing, f.missing, f.recommend, f.other
+        FROM feedback f
+        JOIN users u ON u.id = f.user_id
+        ORDER BY f.id DESC
+        LIMIT ?
+    """), (limit,))
+    rows = cursor.fetchall()
+
+    conn.close()
+    return rows
 
 
 def delete_expired_spotted(cutoff):

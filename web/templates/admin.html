@@ -15,6 +15,21 @@
 </div>
 {% endmacro %}
 
+{% macro notes(rows) %}
+<ul class="notes">
+  {% for note in rows %}
+  <li>
+    <div>
+      <a href="mailto:{{ note.email }}?subject=Your%20YardWatch%20feedback">{{ note.email }}</a>
+      <p>Sent {{ note.sent_on|inline_day }}</p>
+      <p>Joined {{ note.joined|inline_day }}, {{ "watching for " ~ note.watches ~ (" car" if note.watches == 1 else " cars") if note.watches else "not watching for anything" }}</p>
+    </div>
+    <dl>{% for label, answer in note.lines %}<div><dt>{{ label }}</dt><dd>{{ answer }}</dd></div>{% endfor %}</dl>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
 {% block content %}
 {% set behind = yards|selectattr("stale")|list %}
 <div class="wrap page admin">
@@ -77,6 +92,24 @@
   </div>
 
   {% if viewer_is_super_admin %}
+  <section class="block-wide" id="feedback">
+    <h2>Feedback</h2>
+    {% if feedback %}
+    <p class="lede">What people sent from the Feedback page, newest first. It comes to your email too.</p>
+    {% if feedback_averages %}
+    <ul class="stats">
+      {% for scale in feedback_averages %}
+      <li><b>{{ "%g"|format(scale.average|round(1)) }}</b>{{ scale.label }}, out of {{ scale.top }} ({{ scale.count|commas }}&nbsp;{{ "answer" if scale.count == 1 else "answers" }})</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {{ notes(feedback[:4]) }}
+    {% if feedback|length > 4 %}<details class="more"><summary>Show {{ feedback|length - 4 }} more</summary>{{ notes(feedback[4:]) }}</details>{% endif %}
+    {% else %}
+    <p>Nothing yet. What people send from the Feedback page shows up here and in your email.</p>
+    {% endif %}
+  </section>
+
   <section class="block-wide">
     <h2>What to buy at auction</h2>
     <p class="lede">People want these and no yard has one.</p>

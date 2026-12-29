@@ -68,7 +68,7 @@ class SiteTest(unittest.TestCase):
     def sendgrid(self, url, json, **kwargs):
         self.assertIn("sendgrid", url)
         email = {
-            "to": json["personalizations"][0]["to"][0]["email"], "subject": json["subject"],
+            "to": json["personalizations"][0]["to"][0]["email"], "reply_to": json.get("reply_to", {}).get("email"), "subject": json["subject"],
             "headers": json.get("headers", {}), "text": json["content"][0]["value"], "html": json["content"][-1]["value"],
         }
         if email["to"] in self.failing or "*" in self.failing:
@@ -367,6 +367,31 @@ class WalkListTests(SiteTest):
         riley = self.sign_up("riley@example.com")
         riley.post("/watchlist/add", data={"make": "FORD", "model": ""})
         self.assertEqual(self.walk(riley), [("9", "2014 Ford F-150", False)])
+
+
+class FeedbackTests(SiteTest):
+    def test_feedback_reaches_the_owner(self):
+        browser = self.sign_up()
+        self.emails.clear()
+        page = browser.post("/feedback", data={"broke": "  ", "useful": "9"}, follow_redirects=True).text
+        self.assertIn("Answer at least one question", page)
+        self.assertEqual((db.get_feedback(), self.emails), ([], []))
+
+        page = browser.post("/feedback", data={"useful": "4", "missing": "Text <b>alerts</b>\r\nplease"}, follow_redirects=True).text
+        self.assertIn("Got it. Thank you.", page)
+        self.assertEqual(db.get_feedback()[0][4:], (4, None, None, "Text <b>alerts</b>\nplease", None, None))
+        [mail] = self.emails
+        self.assertEqual((mail["to"], mail["reply_to"]), ("owner@example.com", "dana@example.com"))
+        self.assertIn("4 of 5", mail["text"])
+        self.assertIn("Text &lt;b&gt;alerts&lt;/b&gt;<br>please", mail["html"])
+
+        # One person can't fill the inbox, but nothing they send is lost.
+        for _ in range(9):
+            browser.post("/feedback", data={"other": "Again"})
+        self.assertEqual((len(self.emails), len(db.get_feedback())), (5, 10))
+        # And it goes when their account does.
+        browser.post("/account/delete")
+        self.assertEqual(db.get_feedback(), [])
 
 
 class AccountTests(SiteTest):

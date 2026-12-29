@@ -31,9 +31,10 @@ def try_email(*args, **kwargs):
         return False
 
 
-def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None):
+def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None, reply_to=None):
     """Send an email through SendGrid - plain text only, or plain text
     plus a styled HTML version (html_body) for emails worth dressing up.
+    reply_to is who a reply goes to, if not the address it came from.
     Raises an exception if it couldn't be sent."""
     if not SENDGRID_API_KEY or not ALERT_EMAIL_FROM or not to_email:
         raise Exception("SENDGRID_API_KEY, ALERT_EMAIL_FROM, or a recipient is missing")
@@ -62,6 +63,9 @@ def send_email(to_email, subject, body, unsubscribe_url=None, include_link_foote
         # redirect URL instead of leaving it as a plain, readable link.
         "tracking_settings": {"click_tracking": {"enable": False}}
     }
+
+    if reply_to:
+        payload["reply_to"] = {"email": reply_to}
 
     # Lets Gmail/Outlook show their own "Unsubscribe" button, which works in
     # one click and keeps these emails out of the spam folder.
