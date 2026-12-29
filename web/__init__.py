@@ -4,7 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 from flask import Flask, render_template, request, url_for
+from markupsafe import Markup
 
+from car_names import unsplit
 from database.database import initialize_database
 from error_reports import start_error_reports
 from web import presenters
@@ -90,6 +92,7 @@ def create_app():
     app.config["SESSION_REFRESH_EACH_REQUEST"] = False
     app.jinja_env.filters["us_date"] = format_us_date
     app.jinja_env.filters["relative_time"] = format_relative_time
+    app.jinja_env.filters["unsplit"] = lambda text: Markup(unsplit(text))
     app.jinja_env.filters.update(presenters.FILTERS)
     app.jinja_env.globals.update(presenters.HELPERS, asset=asset)
     app.jinja_env.trim_blocks = True

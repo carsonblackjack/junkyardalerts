@@ -1,6 +1,7 @@
 """How to write a car's name. The yards list "SUBARU OUTBACK"; people read
 "Subaru Outback". The pages and the emails both use these."""
 import re
+from html import escape
 
 # Makes that are acronyms and should stay uppercase in prose.
 _ACRONYM_MAKES = {"BMW", "GMC", "AMC", "MG", "FIAT"}
@@ -43,6 +44,11 @@ def display_model(model):
 def car_name(make, model=""):
     """"Subaru Outback", or just "Subaru" with no model."""
     return f"{display_make(make)} {display_model(model)}".strip()
+
+
+def unsplit(text):
+    """The text as HTML, with names like F-150 kept on one line."""
+    return re.sub(r"\w+(-\w+)+", r'<span style="white-space:nowrap">\g<0></span>', escape(text))
 
 
 def pluralize(noun):

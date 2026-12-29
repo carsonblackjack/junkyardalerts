@@ -98,13 +98,17 @@ _ANY_MAKE = _by_name(_ANY_MAKE)
 _ONE_MAKE = {make: _by_name(names) for make, names in _ONE_MAKE.items()}
 
 
-def shape_counts(cars):
-    """"sedan 3030, pickup 1116", which is how the yard picture takes it.
-    cars is [(make, model, how many), ...]."""
+def count_shapes(cars):
+    """{"sedan": 3030, "pickup": 1116} for [(make, model, how many), ...]."""
     counts = Counter()
     for make, model, count in cars:
         counts[car_shape(make, model)] += count
-    return ", ".join(f"{shape} {count}" for shape, count in counts.most_common())
+    return counts
+
+
+def shapes_text(cars):
+    """The same as "sedan 3030, pickup 1116", which is how the yard picture takes it."""
+    return ", ".join(f"{shape} {count}" for shape, count in count_shapes(cars).most_common())
 
 
 def car_shape(make, model):

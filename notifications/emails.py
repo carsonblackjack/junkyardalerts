@@ -7,7 +7,8 @@ import re
 from html import escape
 from itertools import groupby
 
-from car_names import car_name, count_of, vehicle_noun
+from car_names import car_name, count_of, unsplit, vehicle_noun
+from car_shapes import count_shapes
 from notifications.notifier import WEBSITE_URL
 
 # The most cars one email lists. Gmail cuts off anything over about 100 KB,
@@ -24,8 +25,16 @@ TEXT, TEXT_2, TEXT_3 = "#121414", "#454540", "#63615A"
 DISPLAY = "'Big Shoulders Display','HelveticaNeue-CondensedBlack','Arial Narrow',sans-serif-condensed,Impact,Arial,sans-serif"
 BODY = "Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif"
 
-# static/email/yard-0.jpg to yard-6.jpg: the yard with that many cars lit up.
-MOST_LIT = 6
+
+def _picture(cars):
+    """The yard with the reader's cars lit up, a pickup for an F-150. cars is
+    [(make, model, how many), ...]. static/email has pickup-1.jpg, -2, -3 and
+    -many, the same for every other shape, and "mixed" for a few kinds at once."""
+    shapes = count_shapes(cars)
+    count = sum(shapes.values())
+    if not count:
+        return "yard.jpg"
+    return f"{'mixed' if len(shapes) > 1 else list(shapes)[0]}-{count if count <= 3 else 'many'}.jpg"
 
 
 def _cut_corner(color, size):
@@ -42,9 +51,9 @@ def _table(rows, above=24):
     return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:{above}px 0 0;">{rows}</table>'
 
 
-def _email(heading, body="", button=None, below_button="", lit=0, preview="", why=""):
-    """The page itself. button is (words, link). lit is how many cars light
-    up in the picture. preview is the line inboxes show after the subject.
+def _email(heading, body="", button=None, below_button="", lit=(), preview="", why=""):
+    """The page itself. button is (words, link). lit is the cars to light up
+    in the picture (see _picture). preview is the line inboxes show after the subject.
     why says, at the bottom, how the reader came to get this, next to the
     unsubscribe link that send_email() adds."""
     button_html = ""
@@ -91,7 +100,7 @@ def _email(heading, body="", button=None, below_button="", lit=0, preview="", wh
 <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px; text-align:left;">
 <tr><td bgcolor="{INK}" style="background-color:{INK};">
-  <a href="{WEBSITE_URL}" style="text-decoration:none;"><img src="{WEBSITE_URL}/static/email/yard-{min(lit, MOST_LIT)}.jpg" width="600" alt="YardWatch" style="display:block; width:100%; height:auto; border:0; font-family:{BODY}; font-size:24px; font-weight:700; color:#ECE8E1;"></a>
+  <a href="{WEBSITE_URL}" style="text-decoration:none;"><img src="{WEBSITE_URL}/static/email/{_picture(lit)}" width="600" alt="YardWatch" style="display:block; width:100%; height:auto; border:0; font-family:{BODY}; font-size:24px; font-weight:700; color:#ECE8E1;"></a>
 </td></tr>
 <tr><td style="padding:30px 28px 36px;">
   <h1 class="t1" style="margin:0; font-family:{DISPLAY}; font-size:42px; line-height:1; font-weight:800; text-transform:uppercase; text-wrap:balance; color:{TEXT};">{heading}</h1>
@@ -121,6 +130,10 @@ def _walking_order(vehicle):
     row = str(vehicle["row"] or "")
     number = re.match(r"\d+", row)
     return vehicle["yard"], int(number[0]) if number else float("inf"), row
+
+
+def _models(vehicles):
+    return [(vehicle["make"], vehicle["model"], 1) for vehicle in vehicles]
 
 
 def _plate(row, mine):
@@ -173,7 +186,7 @@ def finds_title(vehicles):
 
 def _headline(title):
     # "just came in" stays on one line, so "in." never ends up alone.
-    return escape(title).replace(" just came in", " just&nbsp;came&nbsp;in") + "."
+    return unsplit(title).replace(" just came in", " just&nbsp;came&nbsp;in") + "."
 
 
 def render_watchlist_matches_html(vehicles):
@@ -187,7 +200,7 @@ def render_watchlist_matches_html(vehicles):
         _headline(matches_title(vehicles)),
         _table("".join(_car_line(vehicle, mine=True, show_yard=True) for vehicle in ordered[:MAX_CARS_LISTED])) + _and_more(ordered),
         ("See your watchlist", f"{WEBSITE_URL}/dashboard"),
-        lit=len(vehicles), preview=escape(preview), why=_because("Your matches"),
+        lit=_models(vehicles), preview=escape(preview), why=_because("Your matches"),
     )
 
 
@@ -204,7 +217,7 @@ def render_recently_found_html(vehicles):
     return _email(
         _headline(finds_title(vehicles)), _table(rows, above=4) + _and_more(ordered),
         ("See them on YardWatch", f"{WEBSITE_URL}/explore"),
-        lit=sum(vehicle["mine"] for vehicle in vehicles),
+        lit=_models(vehicle for vehicle in vehicles if vehicle["mine"]),
         preview=escape(", ".join(f"{count:,} at {yard}" for yard, count in counts.items()) + "."),
         why=_because("Every new car"),
     )
@@ -249,7 +262,7 @@ def render_invite_email_html(code):
     )
 
 
-def render_outreach_html(headline, summary_sentence, join_url, mailing_address, lit=0, test=False):
+def render_outreach_html(headline, summary_sentence, join_url, mailing_address, lit=(), test=False):
     """Invite email for someone who isn't a user yet: how many of a car are
     in the yards right now, and a sign-up button that also puts that car
     on their watchlist. Carries the postal address the law requires on
@@ -261,7 +274,7 @@ def render_outreach_html(headline, summary_sentence, join_url, mailing_address, 
         "Sign up free and we’ll put it on your watchlist, show you the yard and row for each one, and email you the moment another one shows up."
     )
     return _email(
-        f"{escape(headline)}.", body, ("Sign up and see where they are", join_url), lit=lit, preview=escape(summary_sentence),
+        f"{unsplit(headline)}.", body, ("Sign up and see where they are", join_url), lit=lit, preview=escape(summary_sentence),
         why=f"You’re getting this because you showed interest in cars at Idaho junkyards. Sent by YardWatch, {escape(mailing_address)}<br>",
     )
 

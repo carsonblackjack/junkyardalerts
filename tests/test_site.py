@@ -21,7 +21,7 @@ os.environ.update(
 import car_shapes
 import database.database as db
 import weekly_digest
-from notifications.emails import MOST_LIT, render_outreach_html
+from notifications.emails import render_outreach_html
 from scrape_job import run_scrape
 from web import create_app, routes
 
@@ -215,13 +215,17 @@ class AlertTests(SiteTest):
         self.assertEqual(finds["subject"], "3 new cars just came in")
         for email in (matches, finds):  # two orange plates, and two cars lit up in the picture
             self.assertEqual(email["html"].count('class="cut" align="center" width="60"'), 2)
-            self.assertIn("/static/email/yard-2.jpg", email["html"])
+            self.assertIn("/static/email/wagon-2.jpg", email["html"])
             self.assertIn("Unsubscribe from everything", email["html"])
 
     def test_every_picture_an_email_can_show_exists(self):
-        for lit in range(MOST_LIT + 2):
+        # A model for every shape, and then two shapes at once.
+        models = {shape: ("", name) for name, shape in car_shapes._ANY_MAKE.items()} | {"sedan": ("", "")}
+        cars = [[(*model, count)] for model in models.values() for count in range(6)]
+        cars += [[(*models["pickup"], count), (*models["van"], 1)] for count in range(1, 6)]
+        for lit in cars:
             picture = re.search(r"/static/email/[\w.-]+", render_outreach_html("", "", "", "", lit=lit))[0]
-            with self.app.test_client().get(picture) as response:
+            with self.subTest(picture), self.app.test_client().get(picture) as response:
                 self.assertEqual(response.status_code, 200)
 
     def test_the_daily_summary_counts_the_whole_day(self):

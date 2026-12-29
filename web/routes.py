@@ -76,7 +76,7 @@ from database.database import (
     update_watchlist_item,
     use_reset_token,
 )
-from car_shapes import car_shape, shape_counts
+from car_shapes import car_shape, shapes_text
 from local_time import today
 from notifications.emails import (
     render_invite_email_html,
@@ -130,7 +130,7 @@ def inject_signup_context():
         found = count_models(**car)
         count = sum(row[2] for row in found)
         context["pending_watch"] = {
-            "count": count, "shapes": shape_counts(found), "cars": presenters.cars_found(count, **car),
+            "count": count, "shapes": shapes_text(found), "cars": presenters.cars_found(count, **car),
             "text": presenters.watch_text(**car), "key": presenters.picture_key(**car),
         }
     return context
@@ -314,7 +314,7 @@ def get_landing_yards():
 def yard_cars():
     """The cars to draw in the yard picture, one for every vehicle in
     inventory, counted by shape."""
-    return cached("shapes", 60, lambda: shape_counts(count_models()))
+    return cached("shapes", 60, lambda: shapes_text(count_models()))
 
 
 @routes.route("/")
@@ -605,7 +605,7 @@ def dashboard():
         first_name=session.get("first_name"),
         watches=watches,
         matches=matches,
-        match_shapes=shape_counts((match["make"], match["model"], 1) for match in matches),
+        match_shapes=shapes_text((match["make"], match["model"], 1) for match in matches),
         new_matches=[match for match in matches if match["is_new"]],
         yards=presenters.build_yards(counts_by_yard, get_yard_sync_times(), matches),
         total_vehicles=sum(count for _, count in counts_by_yard),
@@ -1071,7 +1071,7 @@ def share_message(search):
     where = "where it is" if count == 1 else "where they are"
     return {
         "count": count,
-        "shapes": shape_counts(found),
+        "shapes": shapes_text(found),
         "headline": f"{described} in {area_label} yards",
         # For the page, which gives the years a line of their own.
         "title": f"{describe_search(search['make'], search['model'], '', '', count)} in {area_label} yards",
@@ -1097,8 +1097,8 @@ def build_outreach_plan(form):
 
     area_label, yards = AREAS[plan["area"]]
     plan["area_label"] = area_label
-    found = count_models(plan["make"], plan["model"], plan["year_from"], plan["year_to"], yards=yards)
-    plan["count"] = sum(row[2] for row in found)
+    plan["cars"] = count_models(plan["make"], plan["model"], plan["year_from"], plan["year_to"], yards=yards)
+    plan["count"] = sum(row[2] for row in plan["cars"])
     described = describe_search(plan["make"], plan["model"], plan["year_from"], plan["year_to"], plan["count"])
     verb = "is" if plan["count"] == 1 else "are"
     plan["subject"] = f"{described} {verb} in {area_label} yards"
@@ -1149,7 +1149,7 @@ def _outreach_email_parts(plan, join_url, unsubscribe_url, test=False):
         f"Sign up and see where they are: {join_url}\n\n"
         f"You are getting this because you showed interest in cars at Idaho junkyards. Sent by YardWatch, {address}"
     )
-    html = render_outreach_html(plan["headline"], plan["summary"], join_url, address, lit=plan["count"], test=test)
+    html = render_outreach_html(plan["headline"], plan["summary"], join_url, address, lit=plan["cars"], test=test)
     return text, html
 
 
@@ -1245,7 +1245,7 @@ def admin_outreach():
 
         if plan.get("car_ok"):
             address = MAILING_ADDRESS or "[mailing address not set]"
-            preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address, lit=plan["count"])
+            preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address, lit=plan["cars"])
 
     prospects = get_prospects(100)
     return render_template(

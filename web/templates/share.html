@@ -15,7 +15,7 @@
 
 {% block content %}
 {% if link %}
-<h1 class="long">{{ message.title or message.headline }}</h1>
+<h1 class="long">{{ (message.title or message.headline)|unsplit }}</h1>
 {% if message.count %}
 <p class="lede">{% if link.year_from or link.year_to %}Model year{{ "s" if link.year_from != link.year_to }} {{ years_text(link.year_from, link.year_to) }}. {% endif %}Sign up free to see the yard and row for {{ "it" if message.count == 1 else "each one" }}. We’ll put it on your watchlist and email you when another one shows up.</p>
 {% else %}

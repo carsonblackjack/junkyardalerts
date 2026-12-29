@@ -79,7 +79,7 @@
     <li class="sign-card">
       {{ plate(car.row, true) }}
       <div>
-        <b>{{ car.year }} {{ car.name }}</b>
+        <b>{{ car.year }} {{ car.name|unsplit }}</b>
         <span>{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span>
         <span>Found {{ car.date|day_found|lower }}</span>
       </div>
@@ -108,7 +108,7 @@
         {% for watch in watches %}
         <li class="watch">
           <div class="watch-head">
-            <div><h3>{{ watch.name }}</h3><span class="watch-years">{{ watch.years }}</span></div>
+            <div><h3>{{ watch.name|unsplit }}</h3><span class="watch-years">{{ watch.years }}</span></div>
             <span class="watch-actions">
               <a class="btn plain small" href="#edit-{{ watch.id }}" data-edit-watch="{{ watch.id }}" role="button" aria-expanded="false" aria-controls="edit-{{ watch.id }}">{{ icon("edit") }}<span>Edit<i class="sr"> {{ watch.name }}</i></span></a>
               <form method="post" action="{{ url_for('routes.watchlist_remove', item_id=watch.id) }}">

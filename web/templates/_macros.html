@@ -18,7 +18,7 @@
 {% macro find_row(car, spot=false) %}
 <li class="find{{ ' seen' if spot and car.spotted }}">
   {{ plate(car.row, car.mine) }}
-  <b class="find-car">{{ car.year }} {{ car.name }}</b>
+  <b class="find-car">{{ car.year }} {{ car.name|unsplit }}</b>
   <span class="find-yard"><span class="full">{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span><span class="brief">{{ car.yard|yard_short }}</span></span>
   <time class="find-day" datetime="{{ car.date }}" title="{{ car.date|us_date }}">{{ car.date|day_found }}</time>
   {% if spot %}

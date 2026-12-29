@@ -169,7 +169,7 @@
     if (car.low && car.high) years = ' (' + (car.low === car.high ? car.low : car.low + '–' + car.high) + ')';
     else if (car.low) years = ' (' + car.low + ' and newer)';
     else if (car.high) years = ' (' + car.high + ' and older)';
-    var one = car.model ? car.make + ' ' + car.model : car.make + ' vehicle';
+    var one = (car.model ? car.make + ' ' + car.model : car.make + ' vehicle').replace(/-/g, '-\u2060');   // keeps F-150 on one line
     var many = one + (/(s|x|z|ch|sh)$/i.test(one) ? 'es' : 's');
     tally.textContent = '';
     if (car.total) {
