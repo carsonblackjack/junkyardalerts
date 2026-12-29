@@ -89,7 +89,7 @@
     <form class="password-form" method="post" action="{{ url_for('routes.change_password') }}">
       <input type="text" name="username" value="{{ email }}" autocomplete="username" hidden>
       {% call password_field("current_password", "Current password", "current-password") %}{% endcall %}
-      {% call password_field("new_password", "New password", "new-password") %}{% endcall %}
+      {% call password_field("new_password", "New password", "new-password", hint="At least 8 characters.") %}{% endcall %}
       {% call password_field("confirm_new_password", "New password again", "new-password") %}{% endcall %}
       <button class="btn" type="submit" data-busy="Updating…">Update password</button>
     </form>

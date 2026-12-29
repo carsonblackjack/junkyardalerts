@@ -1,0 +1,343 @@
+"""Checks for what's easy to break and hard to notice: who gets which email,
+what a search finds, and who stays logged in. Run them all with
+
+    python -m unittest
+
+They use a throwaway database and never go online."""
+import os
+import re
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+# Set before the site is imported, so a real database or email key in .env
+# can't be picked up.
+os.environ.update(
+    DATABASE_URL="", OWNER_EMAIL="", FLASK_SECRET_KEY="test", SENTRY_DSN="", REQUIRE_INVITE_CODE="",
+    SENDGRID_API_KEY="test", ALERT_EMAIL_FROM="alerts@example.com", ALERT_EMAIL_TO="owner@example.com",
+)
+
+import database.database as db
+import weekly_digest
+from scrape_job import run_scrape
+from web import create_app, routes
+
+BOISE, NAMPA = "Jalopy Jungle Boise", "Jalopy Jungle Nampa"
+
+
+def car(name, row="12"):
+    """"2004 SUBARU OUTBACK" the way a yard's website lists it."""
+    year, make, model = name.split(" ", 2)
+    return {"year": year, "make": make, "model": model, "row": row}
+
+
+class FakeYard:
+    """Stands in for a yard's website."""
+
+    def __init__(self, *names, cars=(), down=False):
+        self.cars = [*map(car, names), *cars]
+        self.down = down
+
+    def search(self, make, model=""):
+        if self.down:
+            raise Exception("the site is down")
+        return [listed for listed in self.cars if listed["make"] == make]
+
+
+class SiteTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.emails = []       # everything SendGrid was asked to send
+        self.failing = set()   # addresses SendGrid can't send to ("*" means none of them)
+        for patch in (
+            mock.patch.object(db, "DB_NAME", os.path.join(folder.name, "test.db")),
+            mock.patch("requests.post", self.sendgrid),
+            mock.patch("web.routes.verify_turnstile", lambda *args: True),
+            mock.patch("time.sleep"),
+            mock.patch("builtins.print"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        routes._cache.clear()
+        self.app = create_app()
+
+    def sendgrid(self, url, json, **kwargs):
+        self.assertIn("sendgrid", url)
+        email = {
+            "to": json["personalizations"][0]["to"][0]["email"], "subject": json["subject"],
+            "headers": json.get("headers", {}), "text": json["content"][0]["value"], "html": json["content"][-1]["value"],
+        }
+        if email["to"] in self.failing or "*" in self.failing:
+            return mock.Mock(status_code=500, text="down")
+        self.emails.append(email)
+        return mock.Mock(status_code=202)
+
+    def sent_to(self, address):
+        """The subjects this address got since the last time we looked."""
+        subjects = [email["subject"] for email in self.emails if email["to"] == address]
+        self.emails = [email for email in self.emails if email["to"] != address]
+        return subjects
+
+    def sign_up(self, email="dana@example.com", password="long-enough", **more):
+        browser = self.app.test_client()
+        browser.post("/register", data={"email": email, "password": password, "agree_to_terms": "on", **more})
+        self.sent_to("owner@example.com")
+        return browser
+
+    def log_in(self, email="dana@example.com", password="long-enough"):
+        browser = self.app.test_client()
+        browser.post("/login", data={"email": email, "password": password})
+        return browser
+
+    def user_id(self, email="dana@example.com"):
+        return db.get_user_by_email(email)[0]
+
+    def check(self, send_summary=False, **yards):
+        """Run a yard check: check(boise=FakeYard("2004 SUBARU OUTBACK"))."""
+        names = {"boise": BOISE, "nampa": NAMPA}
+        return run_scrape(send_summary, [
+            {"name": names[key], "scraper": yard, "makes": ["FORD", "HONDA", "SUBARU"]} for key, yard in yards.items()
+        ])
+
+
+class AlertTests(SiteTest):
+    MATCH, FIND = "YardWatch: 1 watchlist match found", "YardWatch: 1 new vehicle found"
+
+    def test_a_new_car_is_emailed_once(self):
+        self.sign_up().post("/watchlist/add", data={"make": "SUBARU", "year_from": "2003", "year_to": "2007"})
+        self.sign_up("riley@example.com")
+        outback = FakeYard("2004 SUBARU OUTBACK")
+        self.check(boise=outback)
+        self.assertEqual(self.sent_to("dana@example.com"), [self.MATCH, self.FIND])
+        self.assertEqual(self.sent_to("riley@example.com"), [self.FIND])
+        self.check(boise=outback)
+        self.assertEqual(self.emails, [])
+
+    def test_a_failed_email_only_holds_up_that_person(self):
+        self.sign_up()
+        self.sign_up("riley@example.com")
+        self.failing = {"dana@example.com"}
+        stats = self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
+        self.assertEqual(self.sent_to("riley@example.com"), [self.FIND])
+        self.assertIn("1 alert email couldn't be sent", stats["problems"][0])
+
+        # Once it works again, they get the car they missed along with the new one.
+        self.failing = set()
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"))
+        self.assertEqual(self.sent_to("dana@example.com"), ["YardWatch: 2 new vehicles found"])
+        self.assertEqual(self.sent_to("riley@example.com"), [self.FIND])
+
+    def test_alerts_follow_each_persons_settings(self):
+        browser = self.sign_up()
+        browser.post("/settings", data={"notify_recently_found": "on", "preferred_yards": NAMPA})
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"), nampa=FakeYard("1999 HONDA CIVIC"))
+        self.assertIn("1999 HONDA CIVIC", self.emails[0]["text"])
+        self.assertEqual(self.sent_to("dana@example.com"), [self.FIND])
+
+        # Alerts that were off don't pile up and arrive when they're turned on.
+        browser.post("/settings", data={})
+        self.check(nampa=FakeYard("1999 HONDA CIVIC", "2001 FORD F-150"))
+        browser.post("/settings", data={"notify_recently_found": "on"})
+        self.check(nampa=FakeYard("1999 HONDA CIVIC", "2001 FORD F-150"))
+        self.assertEqual(self.sent_to("dana@example.com"), [])
+
+    def test_a_new_member_isnt_sent_the_cars_already_there(self):
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
+        self.sign_up()
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
+        self.assertEqual(self.sent_to("dana@example.com"), [])
+
+    def test_a_yard_that_is_down(self):
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"), nampa=FakeYard("1999 HONDA CIVIC"))
+        checked = db.get_yard_sync_times()
+        for _ in range(3):
+            stats = self.check(send_summary=True, boise=FakeYard(down=True), nampa=FakeYard("1999 HONDA CIVIC"))
+        self.assertEqual(db.get_yard_sync_times()[BOISE], checked[BOISE])  # doesn't claim it was checked
+        self.assertGreater(db.get_yard_sync_times()[NAMPA], checked[NAMPA])
+        self.assertEqual(dict(db.get_inventory_counts_by_yard()), {BOISE: 1, NAMPA: 1})  # and keeps its cars
+        self.assertIn("3 of 3 makes couldn't be checked", stats["problems"][0])
+        self.assertEqual(self.sent_to("owner@example.com"), ["YardWatch: this morning's check had trouble"] * 3)
+
+    def test_a_car_that_left_is_cleared_after_two_clean_checks(self):
+        both, one = FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"), FakeYard("1999 HONDA CIVIC")
+        for yard, left in ((both, 2), (one, 2), (one, 1)):
+            self.check(boise=yard)
+            self.assertEqual(db.get_inventory_counts_by_yard(), [(BOISE, left)])
+
+    def test_a_yard_that_suddenly_lists_far_fewer_cars(self):
+        full = FakeYard(cars=[car("2004 SUBARU OUTBACK", row=str(row)) for row in range(100)])
+        almost_empty = FakeYard(cars=full.cars[:20])
+        self.check(boise=full)
+        for _ in range(4):  # a day of it could be a broken website
+            stats = self.check(boise=almost_empty)
+        self.assertIn("far fewer cars", stats["problems"][0])
+        self.assertEqual(db.get_inventory_counts_by_yard(), [(BOISE, 100)])
+        for _ in range(20):  # after a few more, it's what the yard looks like now
+            stats = self.check(boise=almost_empty)
+        self.assertEqual(stats["problems"], [])
+        self.assertEqual(db.get_inventory_counts_by_yard(), [(BOISE, 20)])
+
+    def test_a_long_list_stays_short_enough_for_gmail(self):
+        self.sign_up()
+        self.check(boise=FakeYard(cars=[car("2004 SUBARU <b>OUTBACK</b>", row=str(row)) for row in range(500)]))
+        email = next(email for email in self.emails if email["to"] == "dana@example.com")
+        self.assertEqual(email["subject"], "YardWatch: 500 new vehicles found")
+        self.assertIn("And 450 more on YardWatch.", email["html"])
+        self.assertIn("/unsubscribe/", email["html"])
+        self.assertLess(len(email["html"]), 80_000)
+        self.assertNotIn("<b>", email["html"])  # what a yard's site says is text, never HTML
+
+    def test_the_daily_summary_counts_the_whole_day(self):
+        self.sign_up()
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
+        self.sent_to("dana@example.com")
+        self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK"))
+        self.assertIn("1 new vehicle since yesterday. We checked 1 this morning.", self.emails[0]["text"])
+        self.assertEqual(self.sent_to("dana@example.com"), ["YardWatch Daily Summary"])
+
+    def test_the_weekly_email_knows_who_visited(self):
+        browser = self.sign_up()
+        self.sign_up("riley@example.com")
+        # Both signed up two weeks ago and never logged out. Dana came back today.
+        conn = db.get_connection()
+        long_ago = datetime.now(timezone.utc) - timedelta(days=14)
+        conn.cursor().execute(db._q("UPDATE login_log SET logged_in_at = ?"), (long_ago.isoformat(),))
+        conn.commit()
+        conn.close()
+        with browser.session_transaction() as session:
+            session["last_visit"] = str(long_ago.date())
+        browser.get("/dashboard")
+
+        weekly_digest.send_weekly_digest()
+        self.assertEqual(self.sent_to("dana@example.com"), ["How's YardWatch working for you?"])
+        self.assertEqual(self.sent_to("riley@example.com"), ["We miss you at YardWatch"])
+
+
+class SearchTests(SiteTest):
+    CARS = [
+        "2004 SUBARU OUTBACK", "2005 SUBARU OUTBACK", "2008 SUBARU LEGACY", "2004 FORD F-150", "1998 HONDA CIVIC",
+        "2003 HONDA CR-V", "2006 CHEVROLET SILVERADO 1500", "2003 CHRYSLER TOWN & COUNTRY", "2002 VOLKSWAGEN JETTA",
+    ]
+
+    def test_what_people_type(self):
+        db.save_vehicles(NAMPA, [car(name, row=str(20 + number)) for number, name in enumerate(self.CARS)], "2026-12-28")
+        for query, expected in {
+            "2004 subaru outback": ["2004 OUTBACK", "2005 OUTBACK"],  # and a year either side
+            "Outbacks": ["2004 OUTBACK", "2005 OUTBACK"],
+            "f150": ["2004 F-150"],
+            "Ford F 150": ["2004 F-150"],
+            "crv": ["2003 CR-V"],
+            "cr-v": ["2003 CR-V"],
+            "chevy silverado 1500": ["2006 SILVERADO 1500"],
+            "1500": ["2006 SILVERADO 1500"],
+            "town and country": ["2003 TOWN & COUNTRY"],
+            "town & country": ["2003 TOWN & COUNTRY"],
+            "vw jetta": ["2002 JETTA"],
+            "'98 civic": ["1998 CIVIC"],
+            "’98 civic": ["1998 CIVIC"],
+            "03 cr-v": ["2003 CR-V"],
+            "2005-2008 subaru": ["2005 OUTBACK", "2008 LEGACY"],
+            "row 24": ["1998 CIVIC"],
+            "jetta in nampa": ["2002 JETTA"],
+            "jetta in boise": [],
+            "&": [],
+            "100%": [],
+        }.items():
+            with self.subTest(query):
+                found = [f"{year} {model}" for year, _, model, _, _, _ in db.search_vehicles(query)]
+                self.assertCountEqual(found, expected)
+        # The year they asked for is on top, even though the 2005 is newer here.
+        self.assertEqual(db.search_vehicles("2004 outback")[0][0], "2004")
+
+
+class AccountTests(SiteTest):
+    def test_signing_up_works_while_email_is_down(self):
+        self.failing = {"*"}
+        browser = self.sign_up()
+        self.assertEqual(browser.get("/dashboard").status_code, 200)
+
+    def test_forgot_password_says_the_same_to_everyone(self):
+        self.sign_up()
+        for self.failing in (set(), {"*"}):
+            answers = [
+                re.sub(r"\s+", " ", self.app.test_client().post("/forgot-password", data={"email": email}, follow_redirects=True).text)
+                for email in ("dana@example.com", "stranger@example.com")
+            ]
+            self.assertEqual(*answers)
+        self.assertEqual(self.sent_to("dana@example.com"), ["Reset your YardWatch password"])
+
+    def test_admin_access_changes_right_away(self):
+        browser = self.sign_up()
+        for allowed, status in ((True, 200), (False, 302)):
+            db.set_admin_status(self.user_id(), allowed)
+            self.assertEqual(browser.get("/admin").status_code, status)
+
+    def test_a_new_password_logs_out_every_other_device(self):
+        this_one, other = self.sign_up(), self.log_in()
+        self.assertEqual(other.get("/dashboard").status_code, 200)
+        this_one.post("/settings/change-password", data={
+            "current_password": "long-enough", "new_password": "even-longer-now", "confirm_new_password": "even-longer-now",
+        })
+        self.assertEqual(this_one.get("/dashboard").status_code, 200)
+        self.assertEqual(other.get("/dashboard").status_code, 302)
+        self.assertEqual(self.log_in(password="even-longer-now").get("/dashboard").status_code, 200)
+
+    def test_short_passwords_are_refused(self):
+        self.sign_up(password="short")
+        self.assertIsNone(db.get_user_by_email("dana@example.com"))
+
+    def test_deleting_an_account_forgets_the_person(self):
+        db.add_prospect("dana@example.com", "landing", "2026-12-28")
+        code = db.generate_invite_code_for_email("dana@example.com", "2026-12-28")
+        this_one = self.sign_up(invite_code=code)
+        other = self.log_in()
+        this_one.post("/account/delete")
+        self.assertEqual(other.get("/settings").status_code, 302)
+        self.assertIsNone(db.get_user_by_email("dana@example.com"))
+        self.assertIsNone(db.get_prospect_status("dana@example.com"))
+        self.assertNotIn("dana", str(db.get_invite_codes()))
+        self.assertFalse(db.redeem_invite_code(code, "riley@example.com", "2026-12-29"))  # still used up
+
+    def test_deleting_an_account_keeps_an_unsubscribe(self):
+        prospect, _ = db.add_prospect("dana@example.com", "landing", "2026-12-28")
+        db.unsubscribe_by_token(prospect["token"])
+        self.sign_up().post("/account/delete")
+        self.assertTrue(db.get_prospect_status("dana@example.com")["unsubscribed"])
+
+    def test_gmails_unsubscribe_button(self):
+        self.sign_up()
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
+        headers = next(email["headers"] for email in self.emails if email["to"] == "dana@example.com")
+        self.assertEqual(headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        link = headers["List-Unsubscribe"].strip("<>").removeprefix("https://yard-watch.com")
+        self.assertEqual(self.app.test_client().post(link, data={"List-Unsubscribe": "One-Click"}).status_code, 200)
+        self.sent_to("dana@example.com")
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"))
+        self.assertEqual(self.sent_to("dana@example.com"), [])
+
+    def test_the_owner_setting(self):
+        browser = self.sign_up("owner@example.com")
+        self.assertEqual(browser.get("/admin").status_code, 302)
+        for setting in (" Owner@Example.com ", ""):  # and it's remembered once it's blank again
+            with mock.patch.dict(os.environ, OWNER_EMAIL=setting):
+                db.initialize_database()
+            self.assertEqual(browser.get("/admin").status_code, 200)
+            self.assertEqual(browser.get("/admin/outreach").status_code, 200)
+
+    def test_the_log_in_cookie_stays_off_cached_files(self):
+        browser = self.sign_up()
+        for path in ("/static/site/base.css?v=1", "/api/counts/SUBARU", "/api/cars"):
+            with self.subTest(path), browser.get(path) as response:
+                self.assertIn("public", response.headers["Cache-Control"])
+                self.assertNotIn("Set-Cookie", response.headers)
+                self.assertNotIn("Cookie", response.headers.get("Vary", ""))
+
+    def test_checking_off_a_car_that_has_left(self):
+        browser = self.sign_up()
+        self.assertEqual(browser.post("/spotted/toggle/12345").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

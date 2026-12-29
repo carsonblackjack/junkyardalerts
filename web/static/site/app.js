@@ -247,15 +247,17 @@
       var box = event.target;
       if (!box.dataset.spotted) return;
       var row = box.closest('.find');
+      var problem = 'That didn’t save. Check your signal and try again.';
       box.disabled = true;
       fetch('/spotted/toggle/' + box.dataset.spotted, { method: 'POST' }).then(function (response) {
+        if (response.status === 404) problem = 'That car has left the yard.';
         if (!response.ok || response.redirected) throw new Error('not saved');
         return response.json();
       }).then(function (saved) {
         box.checked = saved.spotted;
       }).catch(function () {
         box.checked = !box.checked;
-        say('That didn’t save. Check your signal and try again.');
+        say(problem);
       }).then(function () {
         box.disabled = false;
         row.classList.toggle('seen', box.checked);

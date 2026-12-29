@@ -25,6 +25,7 @@ from database.database import (
     delete_user_account,
     generate_invite_code_for_email,
     generate_invite_codes,
+    get_account,
     get_all_users,
     get_invite_codes,
     get_distinct_models_for_make,
@@ -75,6 +76,7 @@ from database.database import (
     update_watchlist_item,
     use_reset_token,
 )
+from local_time import today
 from notifications.notifier import (
     ALERT_EMAIL_TO,
     WEBSITE_URL,
@@ -83,6 +85,8 @@ from notifications.notifier import (
     render_invite_email_html,
     render_password_reset_html,
     send_email,
+    try_email,
+    unsubscribe_link,
 )
 from web import presenters
 from web.outreach import (
@@ -171,7 +175,46 @@ def start_session(user):
     session["is_admin"] = bool(user[4])
     session["first_name"] = user[8]
     session["is_super_admin"] = bool(user[9])
-    log_login(user[0], datetime.now(timezone.utc).isoformat())
+    session["password_mark"] = password_mark(user[2])
+    session.pop("last_visit", None)
+    note_visit()
+
+
+def password_mark(password_hash):
+    """Changes whenever the password does, and says nothing about it."""
+    return hmac.new(current_app.secret_key.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def note_visit():
+    """Log the first visit of each day, since a log-in lasts a month. The
+    weekly email uses it to tell who's been around."""
+    if session.get("last_visit") != str(today()):
+        session["last_visit"] = str(today())
+        log_login(session["user_id"], datetime.now(timezone.utc).isoformat())
+
+
+# These are the same for everyone and get cached along the way, so they must
+# never touch the session: its cookie would be cached with them.
+PUBLIC_ENDPOINTS = {"static", "routes.api_counts", "routes.api_cars"}
+
+
+@routes.before_app_request
+def check_session():
+    """A log-in lasts a month, and a lot can change in a month. Before each
+    page, make sure the account still exists, its password is still the one
+    this browser logged in with, and its admin access is what it is now."""
+    if request.endpoint in PUBLIC_ENDPOINTS or "user_id" not in session:
+        return
+    account = get_account(session["user_id"])
+    mark = password_mark(account["password_hash"]) if account else None
+    # Log-ins from before the mark existed get theirs now.
+    if not account or session.setdefault("password_mark", mark) != mark:
+        session.clear()
+        return
+    for key in ("is_admin", "is_super_admin"):
+        if session.get(key) != account[key]:
+            session[key] = account[key]
+    note_visit()
 
 # Every make either yard's website lets you search for, combined.
 ALL_MAKES = sorted(set(JALOPY_MAKES) | set(TRUSTY_MAKES))
@@ -336,6 +379,11 @@ def start():
     return redirect(url_for("routes.dashboard" if "user_id" in session else "routes.register"))
 
 
+# The password boxes say this too: see password_field in _macros.html.
+MIN_PASSWORD_LENGTH = 8
+PASSWORD_TOO_SHORT = f"Your password needs at least {MIN_PASSWORD_LENGTH} characters."
+
+
 @routes.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
@@ -350,6 +398,10 @@ def register():
 
         if not email or not password:
             flash("Email and password are required.", "error")
+            return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
+
+        if len(password) < MIN_PASSWORD_LENGTH:
+            flash(PASSWORD_TOO_SHORT, "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if "agree_to_terms" not in request.form:
@@ -368,20 +420,12 @@ def register():
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if invite_code and not redeem_invite_code(invite_code, email, datetime.now(timezone.utc).isoformat()):
-            delete_user_account(user_id)
+            delete_user_account(user_id, forget_email=False)  # still on the waitlist, if they were
             message = "That invite code isn't valid or has already been used."
             if not REQUIRE_INVITE_CODE:
                 message += " Clear the box to sign up without one."
             flash(message, "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
-
-        if ALERT_EMAIL_TO:
-            send_email(
-                ALERT_EMAIL_TO, "New YardWatch signup",
-                f"{email} just signed up" + (f" ({first_name})" if first_name else "")
-                + (f", using invite code {invite_code}." if invite_code else " from the public beta, no invite code."),
-                include_link_footer=False,
-            )
 
         mark_prospect_converted(email, user_id)
         share_code = (session.get("pending_watch") or {}).get("share_code")
@@ -389,6 +433,13 @@ def register():
             bump_share_link(share_code, "signups")
         watch_added = apply_pending_watch(user_id)
         start_session(get_user_by_email(email))
+        if ALERT_EMAIL_TO:
+            try_email(
+                ALERT_EMAIL_TO, "New YardWatch signup",
+                f"{email} just signed up" + (f" ({first_name})" if first_name else "")
+                + (f", using invite code {invite_code}." if invite_code else " from the public beta, no invite code."),
+                include_link_footer=False,
+            )
 
         if watch_added:
             flash(f"You're in. We're watching for {watch_added}.", "success")
@@ -452,7 +503,7 @@ def forgot_password():
                 "This link works once and expires in an hour. If you didn't request this, you can "
                 "safely ignore this email - your password won't change unless you use the link above."
             )
-            send_email(
+            try_email(
                 email, "Reset your YardWatch password", body,
                 include_link_footer=False, html_body=render_password_reset_html(reset_url),
             )
@@ -478,8 +529,8 @@ def reset_password(token):
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
 
-        if not password or password != confirm_password:
-            flash("Passwords must match and can't be blank.", "error")
+        if len(password) < MIN_PASSWORD_LENGTH or password != confirm_password:
+            flash(PASSWORD_TOO_SHORT if password == confirm_password else "Those passwords don't match.", "error")
             return render_template("reset_password.html", valid=True)
 
         if not use_reset_token(token, datetime.now(timezone.utc).isoformat()):
@@ -521,10 +572,11 @@ def privacy():
     return render_template("privacy.html")
 
 
-@routes.route("/unsubscribe/<token>")
+@routes.route("/unsubscribe/<token>", methods=["GET", "POST"])
 def unsubscribe(token):
     """One click from an email, no login required - turns off every
-    email type for whoever owns this token."""
+    email type for whoever owns this token. Gmail's own Unsubscribe button
+    sends a POST."""
     email = unsubscribe_by_token(token)
     return render_template("unsubscribe.html", email=email)
 
@@ -534,9 +586,6 @@ def unsubscribe(token):
 def dashboard():
     user_id = session["user_id"]
     user = get_user_by_id(user_id)
-    if not user:  # deleted from another device
-        session.clear()
-        return redirect(url_for("routes.login"))
 
     watches = presenters.build_watches(get_watchlist(user_id), get_matches_grouped(user_id))
     matches = presenters.unique_matches(watches)
@@ -615,11 +664,15 @@ def change_password():
 
     if not check_password_hash(user[2], current_password):
         flash("Current password is incorrect.", "error")
-    elif not new_password or new_password != confirm_new_password:
-        flash("New passwords must match and can't be blank.", "error")
+    elif new_password != confirm_new_password:
+        flash("The new passwords don't match.", "error")
+    elif len(new_password) < MIN_PASSWORD_LENGTH:
+        flash(PASSWORD_TOO_SHORT, "error")
     else:
-        update_password_hash(user[0], generate_password_hash(new_password))
-        flash("Password updated.", "success")
+        password_hash = generate_password_hash(new_password)
+        update_password_hash(user[0], password_hash)
+        session["password_mark"] = password_mark(password_hash)
+        flash("Password updated. Any other device you were logged in on will ask for the new one.", "success")
 
     return redirect(url_for("routes.settings"))
 
@@ -733,7 +786,7 @@ def explore_export():
 @login_required
 def spotted_toggle(vehicle_id):
     now_spotted = toggle_spotted(session["user_id"], vehicle_id, datetime.now(timezone.utc).isoformat())
-    return jsonify({"spotted": now_spotted})
+    return jsonify({"spotted": bool(now_spotted)}), 404 if now_spotted is None else 200
 
 
 @routes.route("/admin")
@@ -831,11 +884,13 @@ def admin_invite():
         "anything else right now. Good, bad, or just confusing, I want to hear it.\n\n"
         "- Carson, Founder"
     )
-    send_email(
+    if try_email(
         email, "You're invited to the YardWatch beta", body,
         include_link_footer=False, html_body=render_invite_email_html(code),
-    )
-    flash(f"Invite sent to {email}.", "success")
+    ):
+        flash(f"Invite sent to {email}.", "success")
+    else:
+        flash(f"The email to {email} didn't go out. Their code is {code}, so you can send it yourself.", "error")
     return redirect(url_for("routes.admin"))
 
 
@@ -949,15 +1004,14 @@ def waitlist():
 
         if (not prospect["confirmed"] or prospect["unsubscribed"]) and not recently_sent:
             confirm_url = f"{WEBSITE_URL}/waitlist/confirm/{prospect['token']}"
-            try:
-                send_email(
-                    prospect["email"], "Confirm your email for YardWatch",
-                    f"Confirm your email to join the YardWatch list: {confirm_url}\n\nIf this wasn't you, ignore this email.",
-                    include_link_footer=False, html_body=render_waitlist_confirm_html(confirm_url),
-                )
-                mark_confirmation_sent(prospect["id"], now.isoformat())
-            except Exception as e:
-                print(f"Waitlist confirmation email failed: {e}")
+            if not try_email(
+                prospect["email"], "Confirm your email for YardWatch",
+                f"Confirm your email to join the YardWatch list: {confirm_url}\n\nIf this wasn't you, ignore this email.",
+                include_link_footer=False, html_body=render_waitlist_confirm_html(confirm_url),
+            ):
+                flash("We couldn't send the confirmation email just now. Try again in a few minutes.", "error")
+                return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
+            mark_confirmation_sent(prospect["id"], now.isoformat())
 
         # Same answer whether or not the address was new, so this can't be
         # used to find out who's on the list.
@@ -1153,12 +1207,12 @@ def admin_outreach():
                         current_app.secret_key, prospect["id"], plan["make"], plan["model"], plan["year_from"], plan["year_to"],
                     )
                     join_url = f"{WEBSITE_URL}/join/{token}"
-                    unsubscribe_url = f"{WEBSITE_URL}/unsubscribe/{prospect['token']}"
+                    unsubscribe_url = unsubscribe_link(prospect["token"])
                     text, html = _outreach_email_parts(plan, join_url, unsubscribe_url)
                     try:
                         send_email(
                             recipient["email"], plan["subject"], text, unsubscribe_url,
-                            include_link_footer=False, html_body=html, list_unsubscribe=True,
+                            include_link_footer=False, html_body=html,
                         )
                     except Exception as e:
                         failed.append(recipient["email"])

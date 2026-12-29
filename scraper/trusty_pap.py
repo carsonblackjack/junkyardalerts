@@ -23,7 +23,7 @@ class TrustyPapScraper:
             "VehicleModel": model
         }
 
-        response = requests.post(self.URL, data=payload)
+        response = requests.post(self.URL, data=payload, timeout=20)
 
         if response.status_code != 200:
             raise Exception(f"Website returned {response.status_code}")

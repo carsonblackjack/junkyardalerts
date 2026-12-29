@@ -2,19 +2,15 @@ import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 
-import sentry_sdk
 from dotenv import load_dotenv
 from flask import Flask, render_template, request, url_for
-from sentry_sdk.integrations.flask import FlaskIntegration
 
 from database.database import initialize_database
+from error_reports import start_error_reports
 from web import presenters
 
 load_dotenv()
-
-SENTRY_DSN = os.getenv("SENTRY_DSN")
-if SENTRY_DSN:
-    sentry_sdk.init(dsn=SENTRY_DSN, integrations=[FlaskIntegration()], send_default_pii=False)
+start_error_reports()
 
 
 def format_us_date(value):
@@ -74,10 +70,24 @@ def asset(filename):
     return url_for("static", filename=filename, v=_asset_versions[filename][1])
 
 
+def fallback_secret_key():
+    """What signs the log-in cookies if FLASK_SECRET_KEY isn't set. This code
+    is public, so on the live site the key comes from the database's address,
+    which is just as secret."""
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        return "only-for-running-on-your-own-computer"
+    return hashlib.sha256(f"yardwatch sessions {database_url}".encode()).hexdigest()
+
+
 def create_app():
     app = Flask(__name__)
-    app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-me")
+    app.secret_key = os.getenv("FLASK_SECRET_KEY") or fallback_secret_key()
     app.permanent_session_lifetime = timedelta(days=30)
+    # Send the log-in cookie only when something in it changed. That's at
+    # least once a day (see note_visit), so the 30 days keep renewing, and it
+    # never rides along on a stylesheet that gets cached for everyone.
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = False
     app.jinja_env.filters["us_date"] = format_us_date
     app.jinja_env.filters["relative_time"] = format_relative_time
     app.jinja_env.filters.update(presenters.FILTERS)

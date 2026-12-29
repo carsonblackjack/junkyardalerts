@@ -1,6 +1,9 @@
 import os
+import time
+from html import escape
 
 import requests
+import sentry_sdk
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -12,16 +15,33 @@ ALERT_EMAIL_TO = os.getenv("ALERT_EMAIL_TO")
 SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send"
 WEBSITE_URL = "https://yard-watch.com"
 
+# The most cars one email lists. Gmail cuts off anything over about 100 KB,
+# and the unsubscribe link is at the bottom.
+MAX_CARS_LISTED = 50
 
-def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None,
-               list_unsubscribe=False):
+
+def unsubscribe_link(token):
+    return f"{WEBSITE_URL}/unsubscribe/{token}"
+
+
+def try_email(*args, **kwargs):
+    """send_email, for when whatever comes next has to happen even if the
+    email doesn't go out. Reports a failure to Sentry and returns False."""
+    try:
+        send_email(*args, **kwargs)
+        return True
+    except Exception as error:
+        print(f"Email not sent: {error}")
+        sentry_sdk.capture_exception(error)
+        return False
+
+
+def send_email(to_email, subject, body, unsubscribe_url=None, include_link_footer=True, html_body=None):
     """Send an email through SendGrid - plain text only, or plain text
     plus a styled HTML version (html_body) for emails worth dressing up.
-    Does nothing (just prints a warning) if the .env file isn't set up
-    yet, so a missing config doesn't crash the whole scrape run."""
+    Raises an exception if it couldn't be sent."""
     if not SENDGRID_API_KEY or not ALERT_EMAIL_FROM or not to_email:
-        print("Email not sent: SENDGRID_API_KEY, ALERT_EMAIL_FROM, or a recipient is missing")
-        return
+        raise Exception("SENDGRID_API_KEY, ALERT_EMAIL_FROM, or a recipient is missing")
 
     full_body = body
     if include_link_footer:
@@ -43,7 +63,7 @@ def send_email(to_email, subject, body, unsubscribe_url=None, include_link_foote
 
     payload = {
         "personalizations": [{"to": [{"email": to_email}]}],
-        "from": {"email": ALERT_EMAIL_FROM},
+        "from": {"email": ALERT_EMAIL_FROM, "name": "YardWatch"},
         "subject": subject,
         "content": content,
         # Otherwise SendGrid rewrites every link into a long tracking
@@ -51,20 +71,33 @@ def send_email(to_email, subject, body, unsubscribe_url=None, include_link_foote
         "tracking_settings": {"click_tracking": {"enable": False}}
     }
 
-    # Lets Gmail/Outlook show their own "Unsubscribe" button, which keeps
-    # marketing-style emails out of the spam folder.
-    if list_unsubscribe and unsubscribe_url:
-        payload["headers"] = {"List-Unsubscribe": f"<{unsubscribe_url}>"}
+    # Lets Gmail/Outlook show their own "Unsubscribe" button, which works in
+    # one click and keeps these emails out of the spam folder.
+    if unsubscribe_url:
+        payload["headers"] = {
+            "List-Unsubscribe": f"<{unsubscribe_url}>",
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        }
 
-    headers = {
-        "Authorization": f"Bearer {SENDGRID_API_KEY}",
-        "Content-Type": "application/json"
-    }
-
-    response = requests.post(SENDGRID_URL, json=payload, headers=headers)
+    response = _post_to_sendgrid(payload)
+    if response is None or response.status_code == 429 or response.status_code >= 500:
+        time.sleep(2)  # usually a blip, so try once more
+        response = _post_to_sendgrid(payload, last_try=True)
 
     if response.status_code >= 300:
         raise Exception(f"SendGrid returned {response.status_code}: {response.text}")
+
+
+def _post_to_sendgrid(payload, last_try=False):
+    """SendGrid's answer, or None if it couldn't be reached."""
+    try:
+        return requests.post(
+            SENDGRID_URL, json=payload, headers={"Authorization": f"Bearer {SENDGRID_API_KEY}"}, timeout=10,
+        )
+    except requests.ConnectionError:
+        if last_try:
+            raise
+        return None
 
 
 def _email_shell(heading, body_html, cta_text=None, cta_url=None, cta_note=None, signed=True):
@@ -133,11 +166,26 @@ def _email_shell(heading, body_html, cta_text=None, cta_url=None, cta_note=None,
 """
 
 
+def list_vehicles_text(vehicles):
+    """The plain-text version of the table below."""
+    lines = [f"{v['year']} {v['make']} {v['model']} - Yard: {v['yard']} - Row: {v['row']}" for v in vehicles[:MAX_CARS_LISTED]]
+    if len(vehicles) > MAX_CARS_LISTED:
+        lines.append(f"...and {len(vehicles) - MAX_CARS_LISTED:,} more on YardWatch.")
+    return "\n".join(lines)
+
+
 def _vehicle_table_html(vehicles):
-    """HTML table of every vehicle passed in, for recently-found/
+    """HTML table of the vehicles passed in, for recently-found/
     watchlist-match emails, with a real column header row (mono,
     uppercase, letter-spaced) - the same treatment the site's own data
     tables use."""
+    # The text comes from the yards' websites, so it can't be trusted as HTML.
+    listed = [{key: escape(str(value)) for key, value in v.items()} for v in vehicles[:MAX_CARS_LISTED]]
+    more = ""
+    if len(vehicles) > MAX_CARS_LISTED:
+        more = f"""
+<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:13px; color:#4a4f56;">And {len(vehicles) - MAX_CARS_LISTED:,} more on YardWatch.</p>
+"""
     header = """
 <tr>
   <th align="left" style="padding:0 0 8px; border-bottom:2px solid #23262a; font-family:'Courier New',Courier,monospace; font-size:10px; letter-spacing:0.08em; text-transform:uppercase; color:#6e737b; font-weight:normal;">Vehicle</th>
@@ -151,14 +199,14 @@ def _vehicle_table_html(vehicles):
   <td style="padding:9px 18px 9px 0; border-bottom:1px solid #e4e0d7; font-family:'Courier New',Courier,monospace; font-size:12px; font-weight:bold; color:#23262a; text-align:right; white-space:nowrap;">{v['row']}</td>
   <td style="padding:9px 0; border-bottom:1px solid #e4e0d7; font-family:'Courier New',Courier,monospace; font-size:12px; color:#6e737b; text-align:right;">{v['yard']}</td>
 </tr>
-""" for v in vehicles)
+""" for v in listed)
 
     return f"""\
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 0;">
 {header}
 {rows}
 </table>
-"""
+{more}"""
 
 
 def render_invite_email_html(code):
@@ -204,9 +252,9 @@ def render_watchlist_matches_html(vehicles):
     return _email_shell(f"{len(vehicles)} Match{'es' if len(vehicles) != 1 else ''} On Your Watchlist", body, "View Your Watchlist", f"{WEBSITE_URL}/dashboard", signed=False)
 
 
-def render_daily_summary_html(counts_by_yard, total_count, new_count):
-    """Daily summary email: today's scrape totals plus current inventory
-    counts per yard."""
+def render_daily_summary_html(counts_by_yard, headline):
+    """Daily summary email: one sentence on what's new, plus current
+    inventory counts per yard."""
     rows = "".join(f"""
 <tr>
   <td style="padding:7px 0; border-bottom:1px solid #e4e0d7; font-family:Arial,Helvetica,sans-serif; font-size:13px; color:#23262a;">{yard}</td>
@@ -216,7 +264,7 @@ def render_daily_summary_html(counts_by_yard, total_count, new_count):
 
     body = f"""\
 <p style="margin:0 0 14px; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.6; color:#4a4f56;">
-  Checked {total_count:,} vehicles today, {new_count} new.
+  {headline}
 </p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
 {rows}
@@ -253,24 +301,17 @@ def render_resync_report_html(stats):
 <p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.6; color:#4a4f56;">Nothing new turned up this time.</p>
 """
 
-    skipped_note = ""
-    if stats["skipped_makes"]:
-        skipped_note = f"""\
+    trouble_notes = "".join(f"""\
 <p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:1.6; color:#b6522a;">
-  {stats['skipped_makes']} make search{'es' if stats['skipped_makes'] != 1 else ''} failed and {'were' if stats['skipped_makes'] != 1 else 'was'} skipped - worth checking the logs.
+  {escape(problem)}
 </p>
-"""
+""" for problem in stats["problems"])
 
     cleanup_note = ""
-    removed = sum(stats.get("removed_by_yard", {}).values())
+    removed = sum(stats["removed_by_yard"].values())
     if removed:
         cleanup_note += f"""<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.6; color:#4a4f56;">
   Removed {removed:,} vehicle{'s' if removed != 1 else ''} that {'are' if removed != 1 else 'is'} no longer in the yards.
-</p>
-"""
-    if stats.get("prune_blocked"):
-        cleanup_note += f"""<p style="margin:14px 0 0; font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:1.6; color:#b6522a;">
-  Old vehicles were not cleared at {', '.join(stats['prune_blocked'])}: the yard listed far fewer vehicles than last time, so the site may have changed. Worth a look.
 </p>
 """
 
@@ -282,7 +323,7 @@ def render_resync_report_html(stats):
 </p>
 {new_block}
 {cleanup_note}
-{skipped_note}
+{trouble_notes}
 """
     return _email_shell("Resync Complete", body, "Open Admin Panel", f"{WEBSITE_URL}/admin", signed=False)
 
@@ -292,6 +333,7 @@ def render_outreach_html(headline, summary_sentence, join_url, mailing_address, 
     in the yards right now, and a sign-up button that also puts that car
     on their watchlist. Carries the postal address the law requires on
     marketing email; the unsubscribe link is added by send_email()."""
+    headline, summary_sentence, mailing_address = map(escape, (headline, summary_sentence, mailing_address))
     banner = ""
     if test:
         banner = """\

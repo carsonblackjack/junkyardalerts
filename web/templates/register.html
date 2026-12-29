@@ -30,7 +30,7 @@
   <form method="post">
     {% if invite_required %}{{ invite_field() }}{% endif %}
     {{ email_field(request.form.get("email", prefill_email)) }}
-    {% call password_field("password", "Password", "new-password") %}{% endcall %}
+    {% call password_field("password", "Password", "new-password", hint="At least 8 characters.") %}{% endcall %}
     <div class="field">
       <label for="first_name">First name <span class="opt">(optional)</span></label>
       <input id="first_name" type="text" name="first_name" value="{{ request.form.get('first_name', '') }}" autocomplete="given-name">

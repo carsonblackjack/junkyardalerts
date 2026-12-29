@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import sentry_sdk
 
-from notifications.notifier import render_resync_report_html, send_email
+from notifications.notifier import render_resync_report_html, try_email
 from scrape_job import build_yards, run_scrape
 
 # A full scrape takes minutes (it pauses between every make so it doesn't
@@ -54,17 +54,14 @@ def _run(admin_email, yards, scope):
         removed = sum(stats["removed_by_yard"].values())
         if removed:
             body += f"\n{removed:,} vehicle(s) no longer in the yards were removed."
-        if stats["prune_blocked"]:
-            body += "\nOld vehicles were NOT cleared at: " + ", ".join(stats["prune_blocked"]) + " (the yard listed far fewer vehicles than last time)."
-        if stats["skipped_makes"]:
-            body += f"\n{stats['skipped_makes']} make search(es) failed and were skipped - worth checking the logs."
-        send_email(
+        body += "".join(f"\n{problem}" for problem in stats["problems"])
+        try_email(
             admin_email, f"YardWatch resync complete: {scope}", body,
             include_link_footer=False, html_body=render_resync_report_html(stats),
         )
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        send_email(
+        try_email(
             admin_email, f"YardWatch resync failed: {scope}",
             f"The resync of {scope} stopped with an error:\n\n{e}", include_link_footer=False,
         )

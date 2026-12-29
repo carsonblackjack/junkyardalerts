@@ -1,26 +1,39 @@
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+
+import sentry_sdk
 
 from database.database import (
+    ALERT_MARKERS,
     SPOTTED_EXPIRY_DAYS,
+    count_vehicles_found_since,
     delete_expired_spotted,
     get_inventory_counts_by_yard,
     get_users_for_notifications,
+    get_vehicles_since,
     get_watchlist,
     initialize_database,
+    move_alert_marker,
     reconcile_yard,
-    save_vehicle,
+    save_vehicles,
     update_yard_sync,
 )
+from local_time import today
 from notifications.notifier import (
-    WEBSITE_URL,
+    ALERT_EMAIL_TO,
+    list_vehicles_text,
     render_daily_summary_html,
     render_recently_found_html,
     render_watchlist_matches_html,
-    send_email,
+    try_email,
+    unsubscribe_link,
 )
 from scraper.jalopy import ALL_MAKES as JALOPY_MAKES, YARD_LOCATIONS as JALOPY_LOCATIONS, JalopyScraper
 from scraper.trusty_pap import ALL_MAKES as TRUSTY_MAKES, TrustyPapScraper
+
+# After this many makes in a row fail, a yard's website is down, so the rest
+# of its makes wait for the next check.
+GIVE_UP_AFTER = 4
 
 
 def build_yards():
@@ -55,12 +68,138 @@ def vehicle_matches_watchlist_item(vehicle, make, model, year_from, year_to):
     return True
 
 
+def search_make(scraper, make):
+    """Everything a yard lists for one make. A failed search gets one more
+    try, since most of them are a blip."""
+    try:
+        return scraper.search(make)
+    except Exception:
+        time.sleep(5)
+        return scraper.search(make)
+
+
+def check_yard(yard):
+    """Search every make at one yard, save what's new, and clear out what's
+    gone. Returns {"listed", "new", "removed", "problem"}, where problem is
+    a sentence for the owner, or None."""
+    name = yard["name"]
+    print(f"\n=== {name} ===")
+    listed, new, searched, failed_in_a_row = 0, [], 0, 0
+    seen = set()
+
+    for make in yard["makes"]:
+        if failed_in_a_row == GIVE_UP_AFTER:
+            print("  The site isn't answering, so the other makes will wait for the next check.")
+            break
+        print(f"Checking {make}...")
+        try:
+            vehicles = search_make(yard["scraper"], make)
+        except Exception as error:
+            print(f"  Skipped {make}, something went wrong: {error}")
+            failed_in_a_row += 1
+            continue
+        failed_in_a_row = 0
+        searched += 1
+
+        listed += len(vehicles)
+        seen.update((v["year"], v["make"], v["model"], v["row"]) for v in vehicles)
+        for vehicle in save_vehicles(name, vehicles, str(today())):
+            new.append(vehicle)
+            print(f"  [NEW] {vehicle['year']} {vehicle['make']} {vehicle['model']} - Row {vehicle['row']}")
+
+        time.sleep(1)  # wait a bit between checks so we don't hammer their site
+
+    if seen:
+        update_yard_sync(name, datetime.now(timezone.utc).isoformat())
+
+    # Drop cars that have left the yard. Only trusted after a clean check:
+    # if any make failed or nothing came back, we can't tell "gone" from
+    # "the site hiccuped", so we leave the stored inventory alone.
+    removed, problem = 0, None
+    missed = len(yard["makes"]) - searched
+    if missed:
+        problem = f"{name}: {missed} of {len(yard['makes'])} makes couldn't be checked, so cars that left may still be listed."
+    elif not seen:
+        problem = f"{name}: its website didn't list any cars, so cars that left may still be listed."
+    else:
+        result = reconcile_yard(name, seen)
+        removed = result["removed"]
+        if result["blocked"]:
+            problem = (
+                f"{name}: its website suddenly lists far fewer cars, so nothing was cleared out yet. "
+                "After a few days of that we'll believe it, so take a look before then."
+            )
+    print(f"  {problem}" if problem else f"  Removed {removed} vehicles no longer in the yard.")
+
+    return {"listed": listed, "new": new, "removed": removed, "problem": problem}
+
+
+def send_alerts():
+    """Email everyone the watchlist matches and new finds they've asked for
+    since their last alert. An alert that can't be sent is tried again with
+    the next check. Returns (sent, failed)."""
+    users = get_users_for_notifications()
+    markers = [user[column] for user in users for column in ALERT_MARKERS.values() if user[column] is not None]
+    vehicles = get_vehicles_since(min(markers, default=0))
+    if not vehicles:
+        return 0, 0
+    newest = max(vehicle["id"] for vehicle in vehicles)
+
+    kinds = [
+        ("matches", "notify_watchlist_matches", "watchlist match", "watchlist matches", render_watchlist_matches_html),
+        ("finds", "notify_recently_found", "new vehicle", "new vehicles", render_recently_found_html),
+    ]
+    sent = failed = 0
+    for user in users:
+        for kind, setting, one, many, render_html in kinds:
+            marker = user[ALERT_MARKERS[kind]]
+            if marker is None or marker >= newest:
+                continue
+
+            found = []
+            if user[setting]:
+                yards = user["preferred_yards"]
+                found = [v for v in vehicles if v["id"] > marker and (not yards or v["yard"] in yards)]
+            if found and kind == "matches":
+                watchlist = get_watchlist(user["id"])
+                found = [v for v in found if any(vehicle_matches_watchlist_item(v, *watch[1:]) for watch in watchlist)]
+
+            # The marker moves first, so two checks at once can't both send it.
+            if not move_alert_marker(user["id"], kind, marker, newest) or not found:
+                continue
+            if try_email(
+                user["email"], f"YardWatch: {len(found)} {one if len(found) == 1 else many} found",
+                list_vehicles_text(found), unsubscribe_link(user["unsubscribe_token"]), html_body=render_html(found),
+            ):
+                sent += 1
+            else:
+                move_alert_marker(user["id"], kind, newest, marker)
+                failed += 1
+    return sent, failed
+
+
+def send_daily_summary(listed):
+    """The once-a-day email about the yards as a whole. Returns (sent, failed)."""
+    counts_by_yard = get_inventory_counts_by_yard()
+    found = count_vehicles_found_since(str(today() - timedelta(days=1)))
+    headline = f"{found:,} new vehicle{'' if found == 1 else 's'} since yesterday. We checked {listed:,} this morning."
+    body = f"{headline}\n\nCurrent inventory:\n" + "\n".join(f"{yard}: {count} vehicles" for yard, count in counts_by_yard)
+    html_body = render_daily_summary_html(counts_by_yard, headline)
+
+    results = [
+        try_email(user["email"], "YardWatch Daily Summary", body, unsubscribe_link(user["unsubscribe_token"]), html_body=html_body)
+        for user in get_users_for_notifications() if user["notify_daily_summary"]
+    ]
+    return results.count(True), results.count(False)
+
+
 def run_scrape(send_summary=False, yards=None):
     """Check every yard, save what's new, and email each user whatever
     they've opted into. Used by both the scheduled cron job and the admin
-    panel's Resync button, so they behave identically - important, since
-    a vehicle saved here never counts as "new" again, so skipping the user
-    alerts on a manual run would silently lose them.
+    panel's Resync button, so they behave identically.
+
+    Only the scheduled 8am run passes send_summary: the others still alert
+    on new finds, they just skip the once-a-day emails.
 
     Returns a dict of stats about the run, for the admin report email."""
     started = time.time()
@@ -71,163 +210,45 @@ def run_scrape(send_summary=False, yards=None):
     spotted_cutoff = (datetime.now(timezone.utc) - timedelta(days=SPOTTED_EXPIRY_DAYS)).isoformat()
     delete_expired_spotted(spotted_cutoff)
 
-    total_count = 0
-    new_count = 0
-    skipped_makes = 0
-    new_vehicles = []
-    removed_by_yard = {}
-    prune_blocked = []
-
+    checks = {}
     for yard in yards:
-        print(f"\n=== {yard['name']} ===")
+        try:
+            checks[yard["name"]] = check_yard(yard)
+        except Exception as error:  # the other yards still get their check
+            print(f"  Stopped: {error}")
+            sentry_sdk.capture_exception(error)
+            checks[yard["name"]] = {
+                "listed": 0, "new": [], "removed": 0, "problem": f"{yard['name']}: the check stopped with an error ({error}).",
+            }
 
-        yard_skipped = 0
-        yard_seen = set()
+    listed = sum(check["listed"] for check in checks.values())
+    new_count = sum(len(check["new"]) for check in checks.values())
+    problems = [check["problem"] for check in checks.values() if check["problem"]]
+    print(f"\nDone. Checked {listed} vehicles, found {new_count} new.")
 
-        for make in yard["makes"]:
-            print(f"Checking {make}...")
+    sent, failed = send_alerts()
+    if failed:
+        problems.append(f"{failed} alert email{'' if failed == 1 else 's'} couldn't be sent. We'll try again with the next check.")
 
-            try:
-                vehicles = yard["scraper"].search(make)
-            except Exception as e:
-                print(f"  Skipped {make}, something went wrong: {e}")
-                skipped_makes += 1
-                yard_skipped += 1
-                continue
-
-            for vehicle in vehicles:
-                total_count += 1
-                yard_seen.add((vehicle["year"], vehicle["make"], vehicle["model"], vehicle["row"]))
-
-                is_new = save_vehicle(
-                    year=vehicle["year"],
-                    make=vehicle["make"],
-                    model=vehicle["model"],
-                    row_location=vehicle["row"],
-                    yard=yard["name"],
-                    date_found=str(date.today())
-                )
-
-                if is_new:
-                    new_count += 1
-                    new_vehicles.append({
-                        "year": vehicle["year"],
-                        "make": vehicle["make"],
-                        "model": vehicle["model"],
-                        "row": vehicle["row"],
-                        "yard": yard["name"],
-                        "date_found": str(date.today()),
-                    })
-                    print(
-                        f"  [NEW] {vehicle['year']} {vehicle['make']} "
-                        f"{vehicle['model']} - Row {vehicle['row']}"
-                    )
-
-            time.sleep(1)  # wait a bit between checks so we don't hammer their site
-
-        # Drop cars that have left the yard. Only trusted after a clean check:
-        # if any make failed or nothing came back, we can't tell "gone" from
-        # "the site hiccuped", so we leave the stored inventory alone.
-        if yard_skipped == 0 and yard_seen:
-            result = reconcile_yard(yard["name"], yard_seen)
-            if result["blocked"]:
-                prune_blocked.append(yard["name"])
-                print("  Not clearing anything: the yard listed far fewer vehicles than last time, so the site may have changed.")
-            elif result["removed"]:
-                removed_by_yard[yard["name"]] = result["removed"]
-                print(f"  Removed {result['removed']} vehicles no longer in the yard.")
-        else:
-            print("  Skipped clearing out old vehicles (the check wasn't clean).")
-
-        update_yard_sync(yard["name"], datetime.now(timezone.utc).isoformat())
-
-    print(f"\nDone. Checked {total_count} vehicles, found {new_count} new.")
-
-    new_vehicles.sort(key=lambda v: (v["make"], v["model"], v["year"]))
-
-    # Only send the full daily summary once a day (the scheduled 8am run passes
-    # --summary). The other runs during the day still alert on new finds, they
-    # just skip this repetitive email.
     if send_summary:
-        counts_by_yard = get_inventory_counts_by_yard()
-        summary_lines = [f"{yard}: {count} vehicles" for yard, count in counts_by_yard]
-        summary_body = (
-            f"Checked {total_count} vehicles today, {new_count} new.\n\n"
-            "Current inventory:\n" + "\n".join(summary_lines)
-        )
-
-    emails_sent = 0
-
-    # Every registered user gets exactly the emails they've opted into, in
-    # their own settings - not one broadcast address for everyone.
-    for user_id, email, notify_daily_summary, notify_recently_found, notify_watchlist_matches, unsubscribe_token, preferred_yards in get_users_for_notifications():
-        unsubscribe_url = f"{WEBSITE_URL}/unsubscribe/{unsubscribe_token}"
-
-        # Blank preferred_yards means "every yard" - only narrow the list
-        # down when the user actually picked specific ones.
-        yard_filter = set(preferred_yards.split(",")) if preferred_yards else None
-        user_vehicles = (
-            [v for v in new_vehicles if v["yard"] in yard_filter] if yard_filter else new_vehicles
-        )
-
-        if notify_recently_found and user_vehicles:
-            lines = [
-                f"{v['year']} {v['make']} {v['model']} - Yard: {v['yard']} - Row: {v['row']}"
-                for v in user_vehicles
-            ]
-            send_email(
-                email, f"YardWatch: {len(user_vehicles)} new vehicle(s) found", "\n".join(lines), unsubscribe_url,
-                html_body=render_recently_found_html(user_vehicles),
+        summaries_sent, summaries_failed = send_daily_summary(listed)
+        sent += summaries_sent
+        failed += summaries_failed
+        if problems and ALERT_EMAIL_TO:
+            try_email(
+                ALERT_EMAIL_TO, "YardWatch: this morning's check had trouble",
+                "\n\n".join(problems), include_link_footer=False,
             )
-            emails_sent += 1
-            print(f"Sent 'recently found' email to {email}.")
-
-        if notify_watchlist_matches and user_vehicles:
-            watchlist = get_watchlist(user_id)
-            personal_matches = [
-                v for v in user_vehicles
-                if any(
-                    vehicle_matches_watchlist_item(v, make, model, year_from, year_to)
-                    for _, make, model, year_from, year_to in watchlist
-                )
-            ]
-            if personal_matches:
-                lines = [
-                    f"{v['year']} {v['make']} {v['model']} - Yard: {v['yard']} "
-                    f"- Row: {v['row']} - Found: {date.fromisoformat(v['date_found']).strftime('%m-%d-%Y')}"
-                    for v in personal_matches
-                ]
-                send_email(
-                    email,
-                    f"YardWatch: {len(personal_matches)} watchlist match(es) found",
-                    "\n".join(lines),
-                    unsubscribe_url,
-                    html_body=render_watchlist_matches_html(personal_matches),
-                )
-                emails_sent += 1
-                print(f"Sent watchlist match email to {email}.")
-
-        if notify_daily_summary and send_summary:
-            send_email(
-                email, "YardWatch Daily Summary", summary_body, unsubscribe_url,
-                html_body=render_daily_summary_html(counts_by_yard, total_count, new_count),
-            )
-            emails_sent += 1
-            print(f"Sent daily summary email to {email}.")
-
-    new_by_yard = {}
-    for v in new_vehicles:
-        new_by_yard[v["yard"]] = new_by_yard.get(v["yard"], 0) + 1
+    print(f"Sent {sent} emails. {failed} failed.")
 
     return {
-        "total_count": total_count,
+        "total_count": listed,
         "new_count": new_count,
-        "skipped_makes": skipped_makes,
-        "new_by_yard": new_by_yard,
-        "removed_by_yard": removed_by_yard,
-        "prune_blocked": prune_blocked,
-        "emails_sent": emails_sent,
+        "new_by_yard": {name: len(check["new"]) for name, check in checks.items() if check["new"]},
+        "removed_by_yard": {name: check["removed"] for name, check in checks.items() if check["removed"]},
+        "problems": problems,
+        "emails_sent": sent,
         "yards_checked": len(yards),
-        "yard_names": [yard["name"] for yard in yards],
+        "yard_names": list(checks),
         "seconds": time.time() - started,
     }

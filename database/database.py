@@ -14,6 +14,14 @@ DB_NAME = "inventory.db"
 # named by the OWNER_EMAIL setting instead (see initialize_database).
 MASTER_ADMIN_EMAIL = "master@yard-watch.com"
 
+# Alerts used to go out for whatever one check found, so an email that failed
+# (or a check that stopped halfway) was lost for good. Now each person has a
+# marker per kind of alert: the newest vehicle it has covered. An alert is
+# everything after the marker, and the marker only stays moved if the email
+# went out.
+ALERT_MARKERS = {"matches": "matches_sent_through", "finds": "finds_sent_through"}
+NEWEST_VEHICLE = "SELECT COALESCE(MAX(id), 0) FROM vehicles"
+
 # "Spotted" checkmarks on the Explore tab stop counting as checked after
 # this many days, so old sightings don't stick around forever.
 SPOTTED_EXPIRY_DAYS = 60
@@ -52,6 +60,21 @@ def _q(query):
     """SQLite uses '?' for placeholders, Postgres uses '%s'. Queries below
     are all written with '?' and translated here when needed."""
     return query.replace("?", "%s") if USING_POSTGRES else query
+
+
+def _add_column(cursor, table, column, definition):
+    """Add a column to a table that was made before the column existed. Looks
+    first, because changing a table on Postgres makes everyone using the site
+    wait, and this runs before every check of the yards."""
+    if USING_POSTGRES:
+        cursor.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = %s AND column_name = %s
+        """, (table, column))
+    else:
+        cursor.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", (table, column))
+    if not cursor.fetchone():
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def initialize_database():
@@ -99,25 +122,15 @@ def initialize_database():
         ("first_name", "TEXT NOT NULL DEFAULT ''"),
         ("unsubscribe_token", "TEXT NOT NULL DEFAULT ''"),
         ("preferred_yards", "TEXT NOT NULL DEFAULT ''"),
+        ("matches_sent_through", "INTEGER"),  # see ALERT_MARKERS
+        ("finds_sent_through", "INTEGER"),
     ]
     for column, definition in user_columns:
-        if USING_POSTGRES:
-            cursor.execute(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {column} {definition}")
-        else:
-            try:
-                cursor.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
-            except sqlite3.OperationalError:
-                pass  # already has the column
+        _add_column(cursor, "users", column, definition)
 
     # How many complete yard checks in a row have NOT seen this vehicle.
     # Reset to 0 whenever it shows up; see reconcile_yard().
-    if USING_POSTGRES:
-        cursor.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS missed_runs INTEGER NOT NULL DEFAULT 0")
-    else:
-        try:
-            cursor.execute("ALTER TABLE vehicles ADD COLUMN missed_runs INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass  # already has the column
+    _add_column(cursor, "vehicles", "missed_runs", "INTEGER NOT NULL DEFAULT 0")
 
     # Backfill an unsubscribe token for any user who doesn't have one yet
     # (existing accounts from before this feature). Generated one at a
@@ -126,6 +139,11 @@ def initialize_database():
     cursor.execute("SELECT id FROM users WHERE unsubscribe_token = ''")
     for (user_id,) in cursor.fetchall():
         cursor.execute(_q("UPDATE users SET unsubscribe_token = ? WHERE id = ?"), (secrets.token_urlsafe(32), user_id))
+
+    # Accounts from before the alert markers start from the vehicles already
+    # here, so nobody gets an email about thousands of old ones.
+    for column in ALERT_MARKERS.values():
+        cursor.execute(f"UPDATE users SET {column} = ({NEWEST_VEHICLE}) WHERE {column} IS NULL")
 
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS watchlist (
@@ -141,15 +159,8 @@ def initialize_database():
         )
     """)
 
-    if USING_POSTGRES:
-        cursor.execute("ALTER TABLE watchlist ADD COLUMN IF NOT EXISTS year_from TEXT NOT NULL DEFAULT ''")
-        cursor.execute("ALTER TABLE watchlist ADD COLUMN IF NOT EXISTS year_to TEXT NOT NULL DEFAULT ''")
-    else:
-        for column in ("year_from", "year_to"):
-            try:
-                cursor.execute(f"ALTER TABLE watchlist ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-            except sqlite3.OperationalError:
-                pass  # already has the column
+    for column in ("year_from", "year_to"):
+        _add_column(cursor, "watchlist", column, "TEXT NOT NULL DEFAULT ''")
 
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS spotted (
@@ -228,13 +239,7 @@ def initialize_database():
 
     # How many vehicles the yard's website listed at its last clean check.
     # reconcile_yard() uses it to notice when a check looks suspiciously small.
-    if USING_POSTGRES:
-        cursor.execute("ALTER TABLE yard_sync ADD COLUMN IF NOT EXISTS live_count INTEGER")
-    else:
-        try:
-            cursor.execute("ALTER TABLE yard_sync ADD COLUMN live_count INTEGER")
-        except sqlite3.OperationalError:
-            pass  # already has the column
+    _add_column(cursor, "yard_sync", "live_count", "INTEGER")
 
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS search_log (
@@ -263,13 +268,7 @@ def initialize_database():
         )
     """)
 
-    if USING_POSTGRES:
-        cursor.execute("ALTER TABLE invite_codes ADD COLUMN IF NOT EXISTS sent_to_email TEXT")
-    else:
-        try:
-            cursor.execute("ALTER TABLE invite_codes ADD COLUMN sent_to_email TEXT")
-        except sqlite3.OperationalError:
-            pass  # already has the column
+    _add_column(cursor, "invite_codes", "sent_to_email", "TEXT")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -289,13 +288,17 @@ def initialize_database():
     if owner_email:
         cursor.execute(_q("UPDATE users SET is_super_admin = 1 WHERE email = ? AND is_super_admin = 0"), (owner_email,))
 
-    # Only made the first time.
+    # Only made the first time. It starts with every email off, since there may
+    # be no mailbox behind the address.
     cursor.execute(_q("SELECT id FROM users WHERE email = ?"), (MASTER_ADMIN_EMAIL,))
     if cursor.fetchone() is None:
         master_password = secrets.token_urlsafe(18)
         cursor.execute(_q("""
-            INSERT INTO users (email, password_hash, created_at, first_name, unsubscribe_token, is_admin, is_super_admin)
-            VALUES (?, ?, ?, ?, ?, 1, 1)
+            INSERT INTO users (
+                email, password_hash, created_at, first_name, unsubscribe_token, is_admin, is_super_admin,
+                notify_daily_summary, notify_recently_found, notify_watchlist_matches
+            )
+            VALUES (?, ?, ?, ?, ?, 1, 1, 0, 0, 0)
         """), (
             MASTER_ADMIN_EMAIL,
             generate_password_hash(master_password),
@@ -310,37 +313,78 @@ def initialize_database():
     conn.close()
 
 
-def save_vehicle(year, make, model, row_location, yard, date_found):
-    """Insert a vehicle if it hasn't been seen before.
-
-    Returns True if this was a new vehicle, False if it was a duplicate
-    (already in the DB per the UNIQUE constraint) and the insert was skipped.
-    """
+def save_vehicles(yard, vehicles, date_found):
+    """Save what a yard's website listed ([{"year", "make", "model", "row"},
+    ...]). Returns only the ones that are new: a vehicle we already have is
+    skipped, per the UNIQUE constraint."""
     conn = get_connection()
     cursor = conn.cursor()
 
-    if USING_POSTGRES:
-        sql = """
-            INSERT INTO vehicles
-            (year, make, model, row_location, yard, date_found)
+    new = []
+    for vehicle in vehicles:
+        cursor.execute(_q("""
+            INSERT INTO vehicles (year, make, model, row_location, yard, date_found)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT DO NOTHING
-        """
-    else:
-        sql = """
-            INSERT OR IGNORE INTO vehicles
-            (year, make, model, row_location, yard, date_found)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """
-
-    cursor.execute(_q(sql), (year, make, model, row_location, yard, date_found))
-
-    is_new = cursor.rowcount > 0
+        """), (vehicle["year"], vehicle["make"], vehicle["model"], vehicle["row"], yard, date_found))
+        if cursor.rowcount > 0:
+            new.append(vehicle)
 
     conn.commit()
     conn.close()
 
-    return is_new
+    return new
+
+
+def move_alert_marker(user_id, kind, from_id, to_id):
+    """Move one person's marker. Returns False if it wasn't at from_id any
+    more: a resync and a scheduled check can overlap, and only one of them
+    should send the alert."""
+    column = ALERT_MARKERS[kind]
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q(f"UPDATE users SET {column} = ? WHERE id = ? AND {column} = ?"), (to_id, user_id, from_id))
+    moved = cursor.rowcount > 0
+
+    conn.commit()
+    conn.close()
+
+    return moved
+
+
+def get_vehicles_since(vehicle_id):
+    """Everything still in the yards that was found after this vehicle:
+    [{"id", "year", "make", "model", "row", "yard", "date_found"}, ...]."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        SELECT id, year, make, model, row_location, yard, date_found
+        FROM vehicles WHERE id > ? ORDER BY make, model, year, id
+    """), (vehicle_id,))
+    vehicles = [
+        dict(zip(("id", "year", "make", "model", "row", "yard", "date_found"), row))
+        for row in cursor.fetchall()
+    ]
+
+    conn.close()
+
+    return vehicles
+
+
+def count_vehicles_found_since(day):
+    """How many vehicles still in the yards were found on or after this date
+    (YYYY-MM-DD)."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT COUNT(*) FROM vehicles WHERE date_found >= ?"), (day,))
+    count = cursor.fetchone()[0]
+
+    conn.close()
+
+    return count
 
 
 def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
@@ -355,7 +399,8 @@ def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
 
     Safety net: if this check listed fewer than `min_live_fraction` of what
     the previous clean check listed, the site probably broke or changed, so
-    nothing is touched.
+    nothing is touched. It then expects a little less every time, so a yard
+    that really did clear out is believed in a few days.
 
     Returns {"removed": int, "missing": int, "blocked": bool}."""
     conn = get_connection()
@@ -383,6 +428,8 @@ def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
     missing = len(to_remove) + len(still_missing)
 
     if previous_live and len(seen_keys) < min_live_fraction * previous_live:
+        cursor.execute(_q("UPDATE yard_sync SET live_count = ? WHERE yard = ?"), (int(previous_live * 0.95), yard))
+        conn.commit()
         conn.close()
         return {"removed": 0, "missing": missing, "blocked": True}
 
@@ -412,18 +459,14 @@ def create_user(email, password_hash, created_at, first_name=""):
     cursor = conn.cursor()
 
     try:
-        if USING_POSTGRES:
-            cursor.execute(_q("""
-                INSERT INTO users (email, password_hash, created_at, first_name, unsubscribe_token)
-                VALUES (?, ?, ?, ?, ?) RETURNING id
-            """), (email, password_hash, created_at, first_name, secrets.token_urlsafe(32)))
-            user_id = cursor.fetchone()[0]
-        else:
-            cursor.execute(_q("""
-                INSERT INTO users (email, password_hash, created_at, first_name, unsubscribe_token)
-                VALUES (?, ?, ?, ?, ?)
-            """), (email, password_hash, created_at, first_name, secrets.token_urlsafe(32)))
-            user_id = cursor.lastrowid
+        cursor.execute(_q(f"""
+            INSERT INTO users (
+                email, password_hash, created_at, first_name, unsubscribe_token,
+                matches_sent_through, finds_sent_through
+            )
+            VALUES (?, ?, ?, ?, ?, ({NEWEST_VEHICLE}), ({NEWEST_VEHICLE})) RETURNING id
+        """), (email, password_hash, created_at, first_name, secrets.token_urlsafe(32)))
+        user_id = cursor.fetchone()[0]
         conn.commit()
     except IntegrityError:
         conn.rollback()
@@ -451,9 +494,9 @@ def generate_invite_codes(count, created_at):
         try:
             cursor.execute(_q("INSERT INTO invite_codes (code, created_at) VALUES (?, ?)"), (code, created_at))
             codes.append(code)
-        except IntegrityError:
+        except IntegrityError:  # already taken - vanishingly unlikely
             conn.rollback()
-            continue  # collision - vanishingly unlikely, just try another
+            codes.clear()  # the rollback took the earlier ones back too
 
     conn.commit()
     conn.close()
@@ -525,18 +568,30 @@ def get_invite_codes():
     return codes
 
 
-def delete_user_account(user_id):
+def delete_user_account(user_id, forget_email=True):
     """Permanently delete a user and everything tied to their account -
     watchlist, spotted marks, log-in history, and the account itself.
     Postgres won't delete a user while any of these rows still point at
     them, so they go first. Doesn't touch search_log, since that's never
-    linked to a user in the first place."""
+    linked to a user in the first place.
+
+    forget_email also takes their address out of the waitlist and off the
+    invite code they used. An address that unsubscribed stays, because that's
+    what keeps anyone from emailing it again."""
     conn = get_connection()
     cursor = conn.cursor()
 
-    for table in ("watchlist", "spotted", "login_log", "password_reset_tokens"):
-        cursor.execute(_q(f"DELETE FROM {table} WHERE user_id = ?"), (user_id,))
-    cursor.execute(_q("DELETE FROM users WHERE id = ? AND is_super_admin = 0"), (user_id,))
+    cursor.execute(_q("SELECT email FROM users WHERE id = ? AND is_super_admin = 0"), (user_id,))
+    user = cursor.fetchone()
+    if user:
+        for table in ("watchlist", "spotted", "login_log", "password_reset_tokens"):
+            cursor.execute(_q(f"DELETE FROM {table} WHERE user_id = ?"), (user_id,))
+        cursor.execute(_q("DELETE FROM users WHERE id = ?"), (user_id,))
+        if forget_email:
+            cursor.execute(_q("DELETE FROM prospects WHERE email = ? AND unsubscribed = 0"), user)
+            cursor.execute(_q("UPDATE invite_codes SET sent_to_email = NULL WHERE sent_to_email = ?"), user)
+            # Not blank: a blank here means the code hasn't been used.
+            cursor.execute(_q("UPDATE invite_codes SET used_by_email = 'deleted account' WHERE used_by_email = ?"), user)
 
     conn.commit()
     conn.close()
@@ -581,6 +636,22 @@ def get_user_by_id(user_id):
     conn.close()
 
     return user
+
+
+def get_account(user_id):
+    """{"is_admin", "is_super_admin", "password_hash"} as they stand right
+    now, or None if the account is gone. A super-admin is always an admin."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT is_admin, is_super_admin, password_hash FROM users WHERE id = ?"), (user_id,))
+    row = cursor.fetchone()
+
+    conn.close()
+
+    if not row:
+        return None
+    return {"is_admin": bool(row[0] or row[1]), "is_super_admin": bool(row[1]), "password_hash": row[2]}
 
 
 def update_preferred_yards(user_id, yards):
@@ -690,20 +761,20 @@ def use_reset_token(token, used_at):
 
 
 def get_users_for_notifications():
-    """Return every user's notification settings for the scraper to use:
-    [(id, email, notify_daily_summary, notify_recently_found,
-    notify_watchlist_matches, unsubscribe_token, preferred_yards), ...].
-    preferred_yards is a comma-separated string of yard names, or ''
-    meaning "every yard"."""
+    """Every user's email settings, one dict each. preferred_yards is the set
+    of yards they want to hear about, and an empty set means every yard.
+    matches_sent_through and finds_sent_through are their alert markers."""
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id, email, notify_daily_summary, notify_recently_found,
-               notify_watchlist_matches, unsubscribe_token, preferred_yards
-        FROM users
-    """)
-    users = cursor.fetchall()
+    columns = (
+        "id", "email", "notify_daily_summary", "notify_recently_found", "notify_watchlist_matches",
+        "unsubscribe_token", "preferred_yards", "matches_sent_through", "finds_sent_through",
+    )
+    cursor.execute(f"SELECT {', '.join(columns)} FROM users ORDER BY id")
+    users = [dict(zip(columns, row)) for row in cursor.fetchall()]
+    for user in users:
+        user["preferred_yards"] = {yard for yard in user["preferred_yards"].split(",") if yard}
 
     conn.close()
 
@@ -711,8 +782,8 @@ def get_users_for_notifications():
 
 
 def log_login(user_id, logged_in_at):
-    """Record a successful login, so the weekly digest can tell who's
-    actually been using the site this week."""
+    """Record a login, or the first visit of the day by someone who's still
+    logged in, so the weekly digest can tell who's been using the site."""
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -723,7 +794,7 @@ def log_login(user_id, logged_in_at):
 
 
 def get_active_user_ids_since(cutoff):
-    """Return the set of user ids with at least one login at or after
+    """Return the set of user ids who logged in or visited at or after
     `cutoff` (an ISO timestamp string)."""
     conn = get_connection()
     cursor = conn.cursor()
@@ -1054,7 +1125,7 @@ def get_distinct_years():
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT DISTINCT year FROM vehicles ORDER BY year")
+    cursor.execute("SELECT DISTINCT year FROM vehicles WHERE year <> '' ORDER BY year")
     years = [row[0] for row in cursor.fetchall()]
 
     conn.close()
@@ -1080,57 +1151,106 @@ def get_recent_vehicles(limit=20):
     return vehicles
 
 
+# What people call some makes, and how the yards list them. Both squashed.
+MAKE_NICKNAMES = {
+    "CHEVY": "CHEVROLET",
+    "VW": "VOLKSWAGEN",
+    "VOLKS": "VOLKSWAGEN",
+    "MERCEDES": "MERCEDESBENZ",
+    "BENZ": "MERCEDESBENZ",
+    "MB": "MERCEDESBENZ",
+    "BEEMER": "BMW",
+    "BIMMER": "BMW",
+    "CADDY": "CADILLAC",
+    "INFINITY": "INFINITI",
+    "OLDS": "OLDSMOBILE",
+}
+# Words in a search that say nothing about the car: "2004 Outback in Nampa".
+FILLER_WORDS = {"AND", "AT", "FOR", "IN", "THE"}
+
+
+def squash(text):
+    """Uppercase and drop everything but letters and digits, so "CR-V",
+    "crv" and "Cr-v" all become "CRV"."""
+    return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+
+
+def _squashed(column):
+    """squash() in SQL, for the punctuation that shows up in car names."""
+    column = f"UPPER({column})"
+    for character in "- &./":
+        column = f"REPLACE({column}, '{character}', '')"
+    return column
+
+
+def read_search(query):
+    """What a search is asking for: (first year, last year, row, words).
+    One year reaches a year either side, since yard parts commonly fit
+    nearby model years. "2003-2007" is taken as written, and "04 Outback"
+    means 2004."""
+    text = f" {query.upper().replace('–', '-')} "
+    first = last = row = ""
+
+    def take(pattern):
+        nonlocal text
+        match = re.search(pattern, text)
+        if match:
+            text = text.replace(match[0], " ", 1)
+        return match
+
+    if match := take(r"\bROW[ #]*(\w*\d\w*)"):
+        row = match[1]
+    if match := take(r"\b((?:19|20)\d\d) *(?:-|TO) *((?:19|20)\d\d)\b"):
+        first, last = sorted(match.groups())
+    # A year, not just any four digits: a Silverado 1500 isn't from 1500.
+    elif match := take(r"\b(?:19|20)\d\d\b"):
+        first = last = match[0]
+    elif match := take(r"['‘’](\d\d)\b|^ *(\d\d)(?= +[^ ])"):
+        short = int(match[1] or match[2])
+        first = last = str(short + (2000 if short <= datetime.now().year % 100 + 1 else 1900))
+
+    text = re.sub(r"\b([A-Z])[ -]+(\d{1,4})\b", r"\1\2", text)  # "F 150" is one name
+    words = [word for word in map(squash, text.split()) if word and word not in FILLER_WORDS]
+    return first, last, row, [MAKE_NICKNAMES.get(word, word) for word in words]
+
+
 def search_vehicles(query, limit=100):
-    """Search by free text, e.g. "2002 Subaru Forester". A 4-digit word
-    is treated as a year and matched within +/-1 (yard parts commonly
-    interchange across nearby model years); every other word must
-    appear somewhere in make, model, row, or yard. Exact-year matches
-    are ranked above the +/-1 neighbors, newest first within each."""
+    """Search by free text: "2002 Subaru Forester", "chevy silverado 1500",
+    "f150 nampa", "row 12". Every word has to appear in the make, model, or
+    yard, or be the row. Punctuation doesn't count, so "crv" finds a CR-V.
+    The year that was asked for comes first, then its neighbors, newest
+    first within each."""
+    first, last, row, words = read_search(query)
+    if not (first or row or words):
+        return []
+
+    conditions, params = [], []
+    if first:
+        near = 1 if first == last else 0
+        conditions.append("year BETWEEN ? AND ?")
+        params += [str(int(first) - near), str(int(last) + near)]
+    if row:
+        conditions.append("UPPER(row_location) = ?")
+        params.append(row)
+    for word in words:
+        conditions.append(f"""(
+            {_squashed("make")} LIKE ? OR {_squashed("model")} LIKE ? OR {_squashed("yard")} LIKE ?
+            OR UPPER(row_location) = ?
+        )""")
+        # Without its S, "Outbacks" still finds an Outback.
+        like_term = f"%{word[:-1] if len(word) > 3 and word.endswith('S') else word}%"
+        params += [like_term, like_term, like_term, word]
+
     conn = get_connection()
     cursor = conn.cursor()
-
-    year_word = None
-    keywords = []
-    for word in query.split():
-        if year_word is None and re.fullmatch(r"\d{4}", word):
-            year_word = word
-        else:
-            keywords.append(word)
-
-    conditions = []
-    where_params = []
-
-    if year_word:
-        conditions.append("CAST(year AS INTEGER) BETWEEN ? AND ?")
-        where_params.extend([int(year_word) - 1, int(year_word) + 1])
-
-    for word in keywords:
-        like_term = f"%{word}%"
-        conditions.append("""(
-            UPPER(make) LIKE UPPER(?)
-            OR UPPER(model) LIKE UPPER(?)
-            OR UPPER(row_location) LIKE UPPER(?)
-            OR UPPER(yard) LIKE UPPER(?)
-        )""")
-        where_params.extend([like_term, like_term, like_term, like_term])
-
-    if not conditions:
-        conditions.append("1=1")
-
-    if year_word:
-        order_clause = "CASE WHEN year = ? THEN 0 ELSE 1 END, date_found DESC, id DESC"
-        order_params = [year_word]
-    else:
-        order_clause = "date_found DESC, id DESC"
-        order_params = []
 
     cursor.execute(_q(f"""
         SELECT year, make, model, row_location, yard, date_found
         FROM vehicles
         WHERE {' AND '.join(conditions)}
-        ORDER BY {order_clause}
+        ORDER BY CASE WHEN year BETWEEN ? AND ? THEN 0 ELSE 1 END, date_found DESC, id DESC
         LIMIT ?
-    """), (*where_params, *order_params, limit))
+    """), (*params, first, last, limit))
     vehicles = cursor.fetchall()
 
     conn.close()
@@ -1609,9 +1729,15 @@ def get_sample_vehicles(limit):
 
 def toggle_spotted(user_id, vehicle_id, spotted_at):
     """Mark a vehicle as spotted if it wasn't, or un-mark it if it was.
-    Returns the new state (True if now spotted, False if now cleared)."""
+    Returns the new state (True if now spotted, False if now cleared), or
+    None if the vehicle has left the yard."""
     conn = get_connection()
     cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT 1 FROM vehicles WHERE id = ?"), (vehicle_id,))
+    if not cursor.fetchone():
+        conn.close()
+        return None
 
     cursor.execute(_q("SELECT id FROM spotted WHERE user_id = ? AND vehicle_id = ?"), (user_id, vehicle_id))
     existing = cursor.fetchone()

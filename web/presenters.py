@@ -4,23 +4,14 @@ HTML in here, and no database calls."""
 import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from local_time import today
 from web.outreach import display_make, display_model, pluralize, vehicle_noun
-
-try:
-    LOCAL_TIME = ZoneInfo("America/Boise")
-except ZoneInfoNotFoundError:  # no time zone data on this machine
-    LOCAL_TIME = timezone(timedelta(hours=-7))
 
 YARD_COMPANIES = ("Jalopy Jungle",)
 YARD_CITIES = {"Trusty Pick-A-Part": "Caldwell"}
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
-
-
-def today():
-    return datetime.now(LOCAL_TIME).date()
 
 
 # ---- Cars ----
@@ -131,9 +122,7 @@ def _parse_day(value):
 
 
 def day_found(value):
-    """"Today", "Yesterday", "3 days ago", then "Dec 12". Finds are dated in
-    UTC, so an evening check in Idaho can carry tomorrow's date: that's
-    still today."""
+    """"Today", "Yesterday", "3 days ago", then "Dec 12"."""
     day = _parse_day(value)
     if not day:
         return value or ""
