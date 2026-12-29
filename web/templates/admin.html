@@ -23,9 +23,9 @@
       <h1>Admin</h1>
       <p class="lede">
         {% if behind %}
-        <b class="late">{{ icon("alert") }}{{ behind|map(attribute="name")|map("yard_short")|and_list }} {{ "hasn't" if behind|length == 1 else "haven't" }} been checked in over 13 hours.</b>
+        <b class="late">{{ icon("alert") }}{{ behind|map(attribute="name")|map("yard_short")|and_list }} {{ "hasn’t" if behind|length == 1 else "haven’t" }} been checked in over 13 hours.</b>
         {% else %}
-        Every yard's been checked on time.
+        Every yard’s been checked on time.
         {% endif %}
       </p>
     </div>
@@ -58,7 +58,7 @@
     <section class="box">
       <h2>Resync</h2>
       {% if resync_running %}
-      <p>Checking {{ resync_scope }} now. {{ resync_started_by }} started it {{ resync_started_at|relative_time }}, and the report goes to their email when it's done.</p>
+      <p>Checking {{ resync_scope }} now. {{ resync_started_by }} started it {{ resync_started_at|relative_time }}, and the report goes to their email when it’s done.</p>
       {% else %}
       <p>Checks a yard right now, saves anything new, and sends people their alerts. One yard takes a few minutes, all of them 10 or more, so the report comes by email.</p>
       <form method="post" action="{{ url_for('routes.admin_resync') }}" data-ask="Start a resync?" data-ask-text="People will get alert emails for anything new." data-ask-yes="Start it">
@@ -98,7 +98,7 @@
     <div class="twin">
       <div>
         <h3>Watched for</h3>
-        {% if top_watchlist_demand %}{{ bars(top_watchlist_demand) }}{% else %}<p>Nobody's watching for anything yet.</p>{% endif %}
+        {% if top_watchlist_demand %}{{ bars(top_watchlist_demand) }}{% else %}<p>Nobody’s watching for anything yet.</p>{% endif %}
       </div>
       <div>
         <h3>Searched for</h3>
@@ -140,7 +140,7 @@
       </tbody>
     </table>
     {% else %}
-    <p>Nobody's signed up yet.</p>
+    <p>Nobody’s signed up yet.</p>
     {% endif %}
   </section>
 

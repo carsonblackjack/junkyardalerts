@@ -7,19 +7,19 @@
 {% block content %}
 {% if state == "sent" %}
 <h1>Check your email.</h1>
-<p class="lede">If that address is valid, a confirmation link is on its way. Open it and you're on the list. We won't send anything else until you do.</p>
+<p class="lede">If that address is valid, a confirmation link is on its way. Open it and you’re on the list. We won’t send anything else until you do.</p>
 <div class="actions"><a class="btn" href="{{ url_for('routes.index') }}">Back to YardWatch</a></div>
 {% elif state == "confirmed" %}
-<h1>You're on the list.</h1>
-<p class="lede">We'll email you when cars show up that you might want. Want to see every car, row by row, right now? Make a free account.</p>
+<h1>You’re on the list.</h1>
+<p class="lede">We’ll email you when cars show up that you might want. Want to see every car, row by row, right now? Make a free account.</p>
 <div class="actions"><a class="btn main" href="{{ url_for('routes.register') }}">Sign up free</a></div>
 {% elif state == "invalid" %}
-<h1>That link didn't work.</h1>
-<p class="lede">It may have been cut off in the email. Join the list again and we'll send you a new one.</p>
+<h1>That link didn’t work.</h1>
+<p class="lede">It may have been cut off in the email. Join the list again and we’ll send you a new one.</p>
 <div class="actions"><a class="btn main" href="{{ url_for('routes.waitlist') }}">Join the list</a></div>
 {% else %}
 <h1>Not ready to sign up?</h1>
-<p class="lede">Tell us what you're after and we'll email you when cars like it show up in Idaho yards. No account needed.</p>
+<p class="lede">Tell us what you’re after and we’ll email you when cars like it show up in Idaho yards. No account needed.</p>
 {% endif %}
 {% endblock %}
 

@@ -22,7 +22,7 @@
   <header class="page-head">
     <div>
       <h1>Settings</h1>
-      <p class="lede">You're logged in as {{ email }}. Changes save as you make them.</p>
+      <p class="lede">You’re logged in as {{ email }}. Changes save as you make them.</p>
     </div>
   </header>
 
@@ -42,7 +42,7 @@
     <section class="setting" id="yards">
       <div>
         <h2>Yards</h2>
-        <p>Pick the ones you'd drive to and we'll only email you about cars there. The daily summary always covers them all.</p>
+        <p>Pick the ones you’d drive to and we’ll only email you about cars there. The daily summary always covers them all.</p>
       </div>
       <div>
         <fieldset class="chips picks">
@@ -100,7 +100,7 @@
       <h2>Delete account</h2>
       <p>Deletes your account, your watchlist, and your spotted marks for good.</p>
     </div>
-    <form method="post" action="{{ url_for('routes.account_delete') }}" data-ask="Delete your account?" data-ask-text="This permanently deletes your account, your watchlist, and your spotted marks. There's no undoing it." data-ask-yes="Delete my account" data-ask-no="Keep it" data-ask-bad>
+    <form method="post" action="{{ url_for('routes.account_delete') }}" data-ask="Delete your account?" data-ask-text="This permanently deletes your account, your watchlist, and your spotted marks. There’s no undoing it." data-ask-yes="Delete my account" data-ask-no="Keep it" data-ask-bad>
       <button class="btn bad" type="submit">Delete my account</button>
     </form>
   </section>

@@ -1,6 +1,7 @@
 """Turns database rows into the words and small dicts the pages show: car
 names, year ranges, "found yesterday", and each watch with its matches. No
 HTML in here, and no database calls."""
+import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -82,6 +83,13 @@ def number_word(number):
 
 def commas(number):
     return f"{number:,}"
+
+
+def curly(text):
+    """Proper apostrophes, for messages written in Python with the keyboard's
+    straight one. Some of the same sentences go out in emails and texts, and
+    plain characters are safer there."""
+    return re.sub(r"(?<=\w)'(?=(?:s|t|re|ve|ll|d|m)\b)", "’", text or "")
 
 
 def count_of(number, noun):
@@ -298,6 +306,7 @@ def filter_chips(filters):
 FILTERS = {
     "and_list": and_list,
     "commas": commas,
+    "curly": curly,
     "day_found": day_found,
     "is_new": is_new,
     "make_name": display_make,

@@ -2,7 +2,7 @@
 {% from "_macros.html" import icon, plate, picker_fields %}
 {% set yards_word = yard_count|number_word %}
 {% block title %}YardWatch | Idaho junkyard inventory, watched for you{% endblock %}
-{% block description %}YardWatch checks {{ yards_word }} Idaho junkyards four times a day and emails you the yard and row when the car you're after shows up. Free while we're in beta.{% endblock %}
+{% block description %}YardWatch checks {{ yards_word }} Idaho junkyards four times a day and emails you the yard and row when the car you’re after shows up. Free while we’re in beta.{% endblock %}
 {% block body_class %}home{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ asset('site/landing.css') }}">{% endblock %}
 {% block nav_links %}
@@ -14,7 +14,7 @@
 <section class="hero">
   <div class="wrap">
     <h1>Stop refreshing junkyard websites.</h1>
-    <p class="hero-sub">Tell YardWatch what you're after. We check {{ yards_word }} Idaho yards four times a day and email you the yard and row when one shows up.</p>
+    <p class="hero-sub">Tell YardWatch what you’re after. We check {{ yards_word }} Idaho yards four times a day and email you the yard and row when one shows up.</p>
 
     <form class="picker" action="{{ url_for('routes.start') }}" data-car-picker data-tally="tally" data-picture="hero-yard" data-tail=" Sign up free to see the yard and row." aria-label="Pick a car to watch for">
       {{ picker_fields(makes, years) }}
@@ -57,10 +57,10 @@
 
     <div class="step">
       <h3>You get the row</h3>
-      <p>The email says what it is, which yard it's in, and the row it's sitting in. Bring your tools and walk straight to it.</p>
+      <p>The email says what it is, which yard it’s in, and the row it’s sitting in. Bring your tools and walk straight to it.</p>
       {% set example = (yards|map(attribute="recent")|select|first|default([]))|first %}
       <div class="demo demo-mail">
-        <div class="mail-head"><svg viewBox="0 0 339 202" aria-hidden="true"><use href="#yw-car"></use></svg><span><b>YardWatch</b>A car you're watching for just showed up</span></div>
+        <div class="mail-head"><svg viewBox="0 0 339 202" aria-hidden="true"><use href="#yw-car"></use></svg><span><b>YardWatch</b>A car you’re watching for just showed up</span></div>
         {% if example %}
         <div class="mail-body">{{ plate(example.row, true) }}<span><b>{{ example.name }}</b>{{ (yards|selectattr("recent")|first).city }}</span></div>
         {% endif %}
@@ -75,7 +75,7 @@
       <img src="{{ url_for('static', filename='site/idaho-south.svg') }}" alt="Map of southern Idaho with a marker for each yard: five in the Treasure Valley and one in Twin Falls" width="400" height="414" loading="lazy">
     </div>
     <div class="yards-list">
-      <h2>{{ yards_word }} yards,<br>one place to look.</h2>
+      <h2>{{ yards_word }} yards.<br>One place to look.</h2>
       <p class="lede">Open a yard to see the last three cars we found there.</p>
       {% for yard in yards|sort(attribute="count", reverse=true) %}
       <details class="yard-row" name="yard" data-yard-key="{{ yard.key }}"{{ " open" if loop.first }}>
@@ -93,7 +93,7 @@
 
 <section class="makes" id="makes">
   <div class="wrap">
-    <h2>What's in the rows right now</h2>
+    <h2>What’s in the rows right now</h2>
     <p class="lede">Bigger means more of them. Pick one to start a watch.</p>
     <ul class="wall">
       {% set biggest = make_counts[0][1] if make_counts else 1 %}
@@ -107,7 +107,7 @@
 <section class="close">
   <div class="wrap">
     <h2>Set a watch.<br>Go do something else.</h2>
-    <p>One of these could be yours. Free while we're in beta.</p>
+    <p>One of these could be yours. Free while we’re in beta.</p>
     <form class="join" id="join" action="{{ url_for('routes.register') }}">
       <label class="sr" for="join-email">Email address</label>
       <input id="join-email" type="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false">

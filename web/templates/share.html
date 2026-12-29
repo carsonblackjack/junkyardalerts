@@ -1,6 +1,6 @@
 {% extends "layout_solo.html" %}
 {% block title %}{{ message.headline if link else "YardWatch" }}{% endblock %}
-{% block description %}{{ message.summary if link else "This link isn't active anymore." }}{% endblock %}
+{% block description %}{{ message.summary|curly if link else "This link isn’t active anymore." }}{% endblock %}
 {% block social %}
 <meta name="robots" content="noindex">
 {% if link %}
@@ -17,9 +17,9 @@
 {% if link %}
 <h1 class="long">{{ message.headline }}</h1>
 {% if message.count %}
-<p class="lede">Sign up free to see the yard and row for {{ "it" if message.count == 1 else "each one" }}. We'll put it on your watchlist and email you when another one shows up.</p>
+<p class="lede">Sign up free to see the yard and row for {{ "it" if message.count == 1 else "each one" }}. We’ll put it on your watchlist and email you when another one shows up.</p>
 {% else %}
-<p class="lede">{{ message.summary }}</p>
+<p class="lede">{{ message.summary|curly }}</p>
 {% endif %}
 <div class="actions">
   <a class="btn main" href="{{ url_for('routes.share_join', code=link.code) }}">{{ message.button }}</a>

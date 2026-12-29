@@ -5,7 +5,7 @@
 
 {% block content %}
 <h1>Something broke.</h1>
-<p class="lede">That's on us, not you. It's usually temporary, so give it another try.</p>
+<p class="lede">That’s on us, not you. It’s usually temporary, so give it another try.</p>
 <div class="actions">
   {% if request.method == "GET" %}<a class="btn main" href="">Try again</a>{% endif %}
   <a class="btn{{ ' main' if request.method != 'GET' }}" href="{{ url_for('routes.index') }}">{{ "Back to your dashboard" if session.user_id else "Go to the home page" }}</a>

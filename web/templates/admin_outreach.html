@@ -12,13 +12,13 @@
   <header class="page-head">
     <div>
       <h1>Outreach</h1>
-      <p class="lede">Tell people who haven't signed up how many of a car are in the yards. The link signs them up and starts watching for it.</p>
+      <p class="lede">Tell people who haven’t signed up how many of a car are in the yards. The link signs them up and starts watching for it.</p>
     </div>
     <a class="btn small" href="{{ url_for('routes.admin') }}">{{ icon("back") }}Admin</a>
   </header>
 
   {% if not mailing_address_set %}
-  <div class="flash error warning">{{ icon("alert") }}<span>You can't send yet. Marketing emails have to show a real postal address, so add yours as <code>MAILING_ADDRESS</code> in the site's environment variables. Test emails and share links still work.</span></div>
+  <div class="flash error warning">{{ icon("alert") }}<span>You can’t send yet. Marketing emails have to show a real postal address, so add yours as <code>MAILING_ADDRESS</code> in the site’s environment variables. Test emails and share links still work.</span></div>
   {% endif %}
 
   <form class="outreach-form" method="post" action="{{ here }}" data-car-picker>
@@ -38,7 +38,7 @@
 
       <section id="link">
         <h2>Text it</h2>
-        <p>Make a link to paste into a text or a message. The page always shows today's count.</p>
+        <p>Make a link to paste into a text or a message. The page always shows today’s count.</p>
         {% if new_link %}
         <div class="new-link">
           <p><b>{{ new_link.count|commas }}</b> matching right now</p>
@@ -92,7 +92,7 @@
       {% endif %}
       {% if email_plan.ready %}
       {% set people = count_of(email_plan.recipients|length, "person") %}
-      <button class="btn main wide" type="submit" name="action" value="send" data-ask="Send it to {{ people }}?" data-ask-text="“{{ email_plan.subject }}” goes out right away. There's no taking it back." data-ask-yes="Send it"{{ " disabled" if not mailing_address_set }}>Send to {{ people }}</button>
+      <button class="btn main wide" type="submit" name="action" value="send" data-ask="Send it to {{ people }}?" data-ask-text="“{{ email_plan.subject }}” goes out right away. There’s no taking it back." data-ask-yes="Send it"{{ " disabled" if not mailing_address_set }}>Send to {{ people }}</button>
       {% if not mailing_address_set %}<p class="hint">You can send once MAILING_ADDRESS is set.</p>{% endif %}
       {% endif %}
 
@@ -103,7 +103,7 @@
       </div>
       {% endif %}
       {% else %}
-      <p class="preview-empty">Pick a car, add some people, and press Preview. You'll see the email and who gets it before anything goes out.</p>
+      <p class="preview-empty">Pick a car, add some people, and press Preview. You’ll see the email and who gets it before anything goes out.</p>
       {% endif %}
     </section>
   </form>
@@ -166,7 +166,7 @@
       <label class="find-in"><span class="sr">Find a prospect by email</span>{{ icon("search") }}<input type="search" data-find-in="prospects" placeholder="Find by email" autocomplete="off"></label>
       {% endif %}
     </div>
-    <p class="lede">The waitlist, and everyone you've emailed. You can email someone again after {{ recontact_days }} days, and never once they unsubscribe.</p>
+    <p class="lede">The waitlist, and everyone you’ve emailed. You can email someone again after {{ recontact_days }} days, and never once they unsubscribe.</p>
     {% if prospects %}
     <table class="table tight" id="prospects" data-long="10" data-noun="prospects">
       <thead><tr><th>Email</th><th>Wants</th><th>From</th><th>Status</th><th>Last emailed</th></tr></thead>
@@ -174,7 +174,7 @@
         {% for id, email, source, interest, confirmed, unsubscribed, created_at, last_emailed_at, converted_user_id in prospects %}
         <tr>
           <td>{{ email }}</td>
-          <td data-label="{{ 'Wants' if interest }}">{{ interest or "Didn't say what they want" }}</td>
+          <td data-label="{{ 'Wants' if interest }}">{{ interest or "Didn’t say what they want" }}</td>
           <td data-label="From">{{ "The waitlist" if source == "landing" else "You" if source == "admin" else source }}</td>
           <td data-label="">{% if converted_user_id %}<b class="won">{{ icon("check") }}Signed up</b>{% elif unsubscribed %}Unsubscribed{% elif confirmed %}Confirmed{% else %}Waiting to confirm{% endif %}</td>
           <td data-label="{{ 'Last emailed' if last_emailed_at }}">{{ last_emailed_at|day_found if last_emailed_at else "Never emailed" }}</td>

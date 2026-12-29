@@ -7,14 +7,14 @@
 
 {% block content %}
 {% if watch and watch.count %}
-<h1>{{ "It's out there." if watch.count == 1 else "They're out there." }}</h1>
-<p class="lede"><strong>{{ watch.cars }}</strong> in the yards right now. Sign up to see the yard and row, and we'll email you when another one shows up.</p>
+<h1>{{ "It’s out there." if watch.count == 1 else "They’re out there." }}</h1>
+<p class="lede"><strong>{{ watch.cars }}</strong> in the yards right now. Sign up to see the yard and row, and we’ll email you when another one shows up.</p>
 {% elif watch %}
-<h1>We'll find it.</h1>
-<p class="lede">No <strong>{{ watch.text|replace("any ", "") }}</strong> in the yards right now. Sign up and we'll email you when one shows up.</p>
+<h1>We’ll find it.</h1>
+<p class="lede">No <strong>{{ watch.text|replace("any ", "") }}</strong> in the yards right now. Sign up and we’ll email you when one shows up.</p>
 {% else %}
 <h1>Set your first watch.</h1>
-<p class="lede">Name the car you're after and we'll email you the yard and row when it shows up. {% if invite_required %}You'll need an invite code while we're in beta.{% else %}Free while we're in beta, no invite needed.{% endif %}</p>
+<p class="lede">Name the car you’re after and we’ll email you the yard and row when it shows up. {% if invite_required %}You’ll need an invite code while we’re in beta.{% else %}Free while we’re in beta, no invite needed.{% endif %}</p>
 {% endif %}
 {% endblock %}
 

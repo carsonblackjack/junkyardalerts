@@ -18,7 +18,7 @@
   <header class="page-head">
     <div>
       <h1>Explore</h1>
-      <p class="lede">Standing in a yard? Pick it, sort by row, and check off the cars you've seen.<span class="big-only"> Checks clear themselves after 60 days.</span></p>
+      <p class="lede">Standing in a yard? Pick it, sort by row, and check off the cars you’ve seen.<span class="big-only"> Checks clear themselves after 60 days.</span></p>
     </div>
   </header>
 
@@ -92,7 +92,7 @@
     {% else %}
     <div class="empty">
       <h2>None in the yards right now</h2>
-      <p>{% if can_watch %}Watch for it and we'll email you the yard and row when one shows up.{% elif filters.make %}You're already watching for this one, so we'll email you when it shows up.{% else %}Try taking a filter off.{% endif %}</p>
+      <p>{% if can_watch %}Watch for it and we’ll email you the yard and row when one shows up.{% elif filters.make %}You’re already watching for this one, so we’ll email you when it shows up.{% else %}Try taking a filter off.{% endif %}</p>
       <div class="empty-actions">
         {% if can_watch %}{{ watch_button("main") }}{% endif %}
         <a class="btn small" href="{{ url_for('routes.explore') }}">Clear filters</a>

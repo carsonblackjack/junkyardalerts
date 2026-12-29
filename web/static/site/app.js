@@ -139,8 +139,8 @@
       var names = picks.filter(function (pick) { return pick.checked; }).map(function (pick) { return pick.dataset.short; });
       var last = names.length > 1 ? (names.length > 2 ? ',' : '') + ' and ' + names.pop() : '';
       document.getElementById('yards-note').textContent = names.length
-        ? "You'll only hear about " + names.join(', ') + last + '.'
-        : "You'll hear about all " + picks.length + ' yards.';
+        ? 'You’ll only hear about ' + names.join(', ') + last + '.'
+        : 'You’ll hear about all ' + picks.length + ' yards.';
     };
     // Picking none means every yard, and so does picking them all.
     var tidyYards = function (changed) {
@@ -163,7 +163,7 @@
         if (again) { again = false; save(); } else say('Saved');
       }).catch(function () {
         saving = again = false;
-        say("That didn't save.", 'Try again', save);
+        say('That didn’t save.', 'Try again', save);
       });
     };
     prefs.addEventListener('change', function (event) {
@@ -253,7 +253,7 @@
         box.checked = saved.spotted;
       }).catch(function () {
         box.checked = !box.checked;
-        say("That didn't save. Check your signal and try again.");
+        say('That didn’t save. Check your signal and try again.');
       }).then(function () {
         box.disabled = false;
         row.classList.toggle('seen', box.checked);

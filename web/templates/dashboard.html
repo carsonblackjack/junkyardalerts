@@ -32,7 +32,7 @@
       <p class="lede">For “{{ search_query }}”. <a href="{{ url_for('routes.dashboard') }}">Back to your watches</a></p>
       {% elif not watches %}
       <h1>What are you after?</h1>
-      <p class="lede">{{ "Hi " ~ first_name ~ ". " if first_name }}Name a car. We'll show you every one in the yards right now, then email you the yard and row when another shows up.</p>
+      <p class="lede">{{ "Hi " ~ first_name ~ ". " if first_name }}Name a car. We’ll show you every one in the yards right now, then email you the yard and row when another shows up.</p>
       {% else %}
       <h1>{% if new_matches %}{{ count_of(new_matches|length, "new match") }}{% elif matches %}Nothing new today{% else %}Still looking{% endif %}</h1>
       <p class="lede">
@@ -59,7 +59,7 @@
   <section class="block start">
     <h2>Want us to watch for one?</h2>
     {{ add_watch() }}
-    <p class="tally" id="tally" role="status">We'll email you the yard and row when it shows up.</p>
+    <p class="tally" id="tally" role="status">We’ll email you the yard and row when it shows up.</p>
     <div class="yard" id="start-yard" data-yard data-total="{{ total_vehicles }}" data-lit="0" aria-hidden="true"></div>
   </section>
   {% endif %}
@@ -95,7 +95,7 @@
     <section class="watches" aria-labelledby="watches-title">
       <h2 id="watches-title">Your watches</h2>
       {% if not match_emails_on %}
-      <div class="flash error note">{{ icon("alert") }}<span>Match emails are off, so we won't tell you when these show up. <a href="{{ url_for('routes.settings') }}">Turn them on</a></span></div>
+      <div class="flash error note">{{ icon("alert") }}<span>Match emails are off, so we won’t tell you when these show up. <a href="{{ url_for('routes.settings') }}">Turn them on</a></span></div>
       {% endif %}
 
       <button class="btn fold-button" type="button" data-toggle="add-watch" aria-expanded="false" aria-controls="add-watch">{{ icon("plus") }}Add a watch</button>
@@ -137,7 +137,7 @@
             <a href="{{ url_for('routes.explore') }}?{{ watch.query }}&amp;sort=row">{{ "See it" if watch.count == 1 else "See all " ~ (watch.count|commas) ~ " by row" if watch.count > 4 else "See them by row" }}{{ icon("arrow") }}</a>
           </p>
           {% else %}
-          <p class="watch-none">None in the yards right now. We'll email you when one shows up.</p>
+          <p class="watch-none">None in the yards right now. We’ll email you when one shows up.</p>
           {% endif %}
         </li>
         {% endfor %}
