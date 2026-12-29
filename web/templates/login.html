@@ -1,20 +1,28 @@
-{% extends "auth_dark.html" %}
-{% block title %}YardWatch | Log In{% endblock %}
-{% block header_link %}<a class="navlink" href="{{ url_for('routes.register') }}">Sign up</a>{% endblock %}
+{% extends "layout_solo.html" %}
+{% from "_macros.html" import email_field, password_field, bot_check %}
+{% block title %}YardWatch | Log in{% endblock %}
+{% block head %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endblock %}
+{% block nav_links %}<a href="{{ url_for('routes.register') }}">Sign up</a>{% endblock %}
+{% block wrap_class %} split{% endblock %}
+
 {% block content %}
-<h1 class="disp authtitle">Welcome back</h1>
-<p class="authlede">Your watchlist's been checking the yards while you were away.</p>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-<form method="post" class="authform">
-    <label><span>Email</span>
-        <input type="email" name="email" autocomplete="email" required>
-    </label>
-    <label><span>Password</span>
-        <input type="password" name="password" autocomplete="current-password" required>
-    </label>
-    <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="dark"></div>
-    <button type="submit" class="btn btn-hot authsubmit">Log in</button>
-</form>
-<p class="authalt"><a href="{{ url_for('routes.forgot_password') }}">Forgot your password?</a></p>
-<p class="authalt" style="margin-top: 10px">Don't have an account? <a href="{{ url_for('routes.register') }}">Sign up</a></p>
+<h1>Welcome back.</h1>
+{% if pending_watch %}
+<p class="lede">Log in and we’ll start watching for <strong>{{ pending_watch.text }}</strong>.</p>
+{% else %}
+<p class="lede">Your watchlist’s been checking the yards while you were away.</p>
+{% endif %}
+{% endblock %}
+
+{% block panel %}
+<div class="panel">
+  <form method="post">
+    {{ email_field(request.form.get("email", prefill_email)) }}
+    {% call password_field("password", "Password", "current-password") %}{% endcall %}
+    <a class="forgot" href="{{ url_for('routes.forgot_password') }}">Forgot your password?</a>
+    {{ bot_check(turnstile_site_key) }}
+    <button type="submit" class="btn main wide" data-busy="Logging in…">Log in</button>
+  </form>
+  <p class="after">New here? <a href="{{ url_for('routes.register') }}">Make a free account</a></p>
+</div>
 {% endblock %}

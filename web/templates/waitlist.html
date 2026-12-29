@@ -1,35 +1,41 @@
-{% extends "auth_dark.html" %}
-{% block title %}YardWatch | Get Notified{% endblock %}
+{% extends "layout_solo.html" %}
+{% from "_macros.html" import email_field, bot_check %}
+{% block title %}YardWatch | Get notified{% endblock %}
+{% block head %}{% if state == "form" %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block wrap_class %}{{ " split" if state == "form" }}{% endblock %}
+
 {% block content %}
 {% if state == "sent" %}
-    <div class="mono authtag"><span class="blink"></span>ALMOST DONE</div>
-    <h1 class="disp authtitle">Check your email</h1>
-    <p class="authlede">If that address is valid, a confirmation link is on its way. Click it and you're on the list. Nothing else is sent until you do.</p>
-    <p class="authalt"><a href="{{ url_for('routes.index') }}">Back to YardWatch</a></p>
+<h1>Check your email.</h1>
+<p class="lede">If that address is valid, a confirmation link is on its way. Open it and you’re on the list. We won’t send anything else until you do.</p>
+<div class="actions"><a class="btn" href="{{ url_for('routes.index') }}">Back to YardWatch</a></div>
 {% elif state == "confirmed" %}
-    <div class="mono authtag"><span class="blink"></span>YOU'RE ON THE LIST</div>
-    <h1 class="disp authtitle">Confirmed</h1>
-    <p class="authlede">We'll email you when cars show up in the yards that you might want. Want to see every car, row by row, right now? Make a free account.</p>
-    <a class="btn btn-hot authsubmit" href="{{ url_for('routes.register') }}">Sign up free</a>
+<h1>You’re on the list.</h1>
+<p class="lede">We’ll email you when cars show up that you might want. Want to see every car, row by row, right now? Make a free account.</p>
+<div class="actions"><a class="btn main" href="{{ url_for('routes.register') }}">Sign up free</a></div>
 {% elif state == "invalid" %}
-    <h1 class="disp authtitle">Link not valid</h1>
-    <p class="authlede">That confirmation link didn't work. You can sign up for the list again below.</p>
-    <a class="btn btn-hot authsubmit" href="{{ url_for('routes.waitlist') }}">Try again</a>
+<h1>That link didn’t work.</h1>
+<p class="lede">It may have been cut off in the email. Join the list again and we’ll send you a new one.</p>
+<div class="actions"><a class="btn main" href="{{ url_for('routes.waitlist') }}">Join the list</a></div>
 {% else %}
-    <div class="mono authtag"><span class="blink"></span>NOT READY TO SIGN UP?</div>
-    <h1 class="disp authtitle">Get notified</h1>
-    <p class="authlede">Tell us what you're after and we'll email you when cars like it show up in Idaho yards. No account needed.</p>
-    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-    <form method="post" class="authform">
-        <label><span>Email</span>
-            <input type="email" name="email" autocomplete="email" required>
-        </label>
-        <label><span>What are you looking for? <span class="opt">(optional)</span></span>
-            <input type="text" name="interest" maxlength="200" placeholder="2005 to 2006 Honda Civic">
-        </label>
-        <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="dark"></div>
-        <button type="submit" class="btn btn-hot authsubmit">Email me</button>
-    </form>
-    <p class="authalt">Prefer to see everything now? <a href="{{ url_for('routes.register') }}">Make a free account</a></p>
+<h1>Not ready to sign up?</h1>
+<p class="lede">Tell us what you’re after and we’ll email you when cars like it show up in Idaho yards. No account needed.</p>
+{% endif %}
+{% endblock %}
+
+{% block panel %}
+{% if state == "form" %}
+<div class="panel">
+  <form method="post">
+    {{ email_field(request.form.get("email", "")) }}
+    <div class="field">
+      <label for="interest">What are you looking for? <span class="opt">(optional)</span></label>
+      <input id="interest" type="text" name="interest" value="{{ request.form.get('interest', '') }}" maxlength="200" placeholder="2005 to 2006 Honda Civic">
+    </div>
+    {{ bot_check(turnstile_site_key) }}
+    <button type="submit" class="btn main wide" data-busy="Sending…">Email me</button>
+  </form>
+  <p class="after">Want to see everything now? <a href="{{ url_for('routes.register') }}">Make a free account</a></p>
+</div>
 {% endif %}
 {% endblock %}

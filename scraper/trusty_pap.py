@@ -6,11 +6,11 @@ from bs4 import BeautifulSoup
 # list is enough to pull the whole yard's inventory.
 ALL_MAKES = [
     "ACURA", "ALFA ROMEO", "AUDI", "BMW", "BUICK", "CADILLAC", "CHEVROLET",
-    "CHRYSLER", "DODGE", "FIAT", "FORD", "GMC", "HONDA", "HYUNDAI",
+    "CHRYSLER", "DODGE", "FIAT", "FORD", "GMC", "HONDA", "HUMMER", "HYUNDAI",
     "INFINITI", "JAGUAR", "JEEP", "KIA", "LAND ROVER", "LEXUS", "LINCOLN",
-    "MAZDA", "MERCEDES-BENZ", "MINI", "MITSUBISHI", "NISSAN", "PONTIAC",
-    "PORSCHE", "RAM", "SCION", "SUBARU", "SUZUKI", "TOYOTA", "VOLKSWAGEN",
-    "VOLVO",
+    "MAZDA", "MERCEDES-BENZ", "MERCURY", "MINI", "MITSUBISHI", "NISSAN",
+    "PONTIAC", "PORSCHE", "RAM", "SCION", "SMART", "SUBARU", "SUZUKI",
+    "TESLA", "TOYOTA", "VOLKSWAGEN", "VOLVO",
 ]
 
 
@@ -23,7 +23,7 @@ class TrustyPapScraper:
             "VehicleModel": model
         }
 
-        response = requests.post(self.URL, data=payload)
+        response = requests.post(self.URL, data=payload, timeout=20)
 
         if response.status_code != 200:
             raise Exception(f"Website returned {response.status_code}")

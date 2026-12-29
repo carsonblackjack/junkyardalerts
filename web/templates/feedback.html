@@ -1,8 +1,54 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}YardWatch | Feedback{% endblock %}
+
+{% macro score(question) %}
+<fieldset class="score" aria-describedby="{{ question.name }}-scale">
+  <legend>{{ question.ask }}</legend>
+  <p class="hint" id="{{ question.name }}-scale">{{ question.scale }}</p>
+  <div class="score-row" style="--top: {{ question.top }}">
+    {% for number in range(1, question.top + 1) %}
+    <label><input type="radio" name="{{ question.name }}" value="{{ number }}"><span class="plate">{{ number }}</span></label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+
 {% block content %}
-<h2>Beta Feedback</h2>
-<p>Running into bugs, confused by something, or want a feature that's not here? This goes straight to us.</p>
-<div class="embed-frame">
-    <iframe src="https://docs.google.com/forms/d/e/1FAIpQLScHGRYem9zODCOGyneEdCUulYxdU1_oquM0EYFu73T748Ckuw/viewform?embedded=true" width="640" height="1696" frameborder="0" marginheight="0" marginwidth="0">Loading…</iframe>
+{% if sent %}
+<div class="wrap page">
+  <div class="empty thanks" id="feedback" data-draft="{{ session.user_id }}">
+    <span class="plate on">{{ icon("check") }}</span>
+    <h1>Got it. Thank you.</h1>
+    <p>If we have a question, we’ll write to {{ email }}.</p>
+    <div class="empty-actions">
+      <a class="btn" href="{{ url_for('routes.dashboard') }}">Back to your dashboard</a>
+      <a class="btn plain" href="{{ url_for('routes.feedback') }}">Send something else</a>
+    </div>
+  </div>
 </div>
+{% else %}
+<div class="wrap page feedback">
+  <header>
+    <h1>Tell us what to fix</h1>
+    <p class="lede">Found a bug, got confused, or want something that isn’t here? Be blunt. This goes straight to us.</p>
+    <p class="lede">Answer what you like and skip the rest.</p>
+  </header>
+  <form id="feedback" method="post" action="{{ url_for('routes.feedback') }}" data-draft="{{ session.user_id }}">
+    {% for question in questions %}
+    {% if question.top %}{{ score(question) }}
+    {% else %}
+    <div class="field">
+      <label for="{{ question.name }}">{{ question.ask }}</label>
+      <textarea id="{{ question.name }}" name="{{ question.name }}" maxlength="5000"></textarea>
+    </div>
+    {% endif %}
+    {% endfor %}
+    <div class="feedback-send">
+      <button class="btn main" type="submit" data-busy="Sending…">Send it</button>
+      <p class="hint">Your email address goes with it, so we can write back. Got a screenshot? Email it to <a href="mailto:yardwatchadmin@gmail.com?subject=YardWatch%20feedback">yardwatchadmin@gmail.com</a>.</p>
+    </div>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

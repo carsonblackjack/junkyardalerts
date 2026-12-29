@@ -1,0 +1,15 @@
+{% from "_macros.html" import logo %}
+<footer class="foot">
+  <div class="wrap">
+    <div>
+      {{ logo() }}
+      <p>Junkyard inventory, watched for you. YardWatch is independent and isn’t affiliated with the yards it checks. Cars sell and move, so confirm with the yard before you drive.</p>
+    </div>
+    <ul>
+      <li><a href="{{ url_for('routes.terms') }}">Terms</a></li>
+      <li><a href="{{ url_for('routes.privacy') }}">Privacy</a></li>
+      <li><a href="{{ url_for('routes.eula') }}">EULA</a></li>
+      <li><a href="mailto:yardwatchadmin@gmail.com">Contact</a></li>
+    </ul>
+  </div>
+</footer>

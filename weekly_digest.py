@@ -1,54 +1,55 @@
-import os
 from datetime import datetime, timedelta, timezone
 
-import sentry_sdk
 from dotenv import load_dotenv
 
-load_dotenv()
+from error_reports import start_error_reports
 
-SENTRY_DSN = os.getenv("SENTRY_DSN")
-if SENTRY_DSN:
-    sentry_sdk.init(dsn=SENTRY_DSN, send_default_pii=False)
+load_dotenv()
+start_error_reports()
 
 from database.database import get_active_user_ids_since, get_users_for_notifications, initialize_database
-from notifications.notifier import WEBSITE_URL, render_feedback_request_html, render_win_back_html, send_email
+from notifications.emails import render_feedback_request_html, render_win_back_html
+from notifications.notifier import WEBSITE_URL, try_email, unsubscribe_link
 
-initialize_database()
-
-cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
-active_user_ids = get_active_user_ids_since(cutoff)
-
-feedback_body = (
-    "You've been using YardWatch this past week - got a minute to tell us how it's going? "
-    "Good, bad, confusing, missing - all of it helps.\n\n"
+FEEDBACK_BODY = (
+    "You've been using YardWatch this past week. Got a minute to tell us how it's going? "
+    "Good, bad, confusing, missing: all of it helps.\n\n"
     f"{WEBSITE_URL}/feedback"
 )
 
-win_back_body = (
-    "Haven't seen you on YardWatch this past week. Your watchlist is still running in the "
-    "background, checking every yard for you - log back in to see what's turned up."
+WIN_BACK_BODY = (
+    "You haven't been by this past week, but your watchlist is still running. We're checking "
+    "every yard for you, so log in and see what's turned up."
 )
 
-sent_feedback_request = 0
-sent_win_back = 0
 
-for user_id, email, notify_daily_summary, notify_recently_found, notify_watchlist_matches, unsubscribe_token, preferred_yards in get_users_for_notifications():
-    if not (notify_daily_summary or notify_recently_found or notify_watchlist_matches):
-        continue  # unsubscribed from everything
+def send_weekly_digest():
+    """Ask everyone who used the site this past week for feedback, and nudge
+    everyone who didn't to come back."""
+    initialize_database()
 
-    unsubscribe_url = f"{WEBSITE_URL}/unsubscribe/{unsubscribe_token}"
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    active_user_ids = get_active_user_ids_since(cutoff)
+    feedback_requests = win_backs = 0
 
-    if user_id in active_user_ids:
-        send_email(
-            email, "How's YardWatch working for you?", feedback_body, unsubscribe_url,
-            html_body=render_feedback_request_html(),
-        )
-        sent_feedback_request += 1
-    else:
-        send_email(
-            email, "We miss you at YardWatch", win_back_body, unsubscribe_url,
-            html_body=render_win_back_html(),
-        )
-        sent_win_back += 1
+    for user in get_users_for_notifications():
+        if not (user["notify_daily_summary"] or user["notify_recently_found"] or user["notify_watchlist_matches"]):
+            continue  # unsubscribed from everything
 
-print(f"Weekly digest sent: {sent_feedback_request} feedback requests, {sent_win_back} win-back emails.")
+        unsubscribe_url = unsubscribe_link(user["unsubscribe_token"])
+        if user["id"] in active_user_ids:
+            feedback_requests += try_email(
+                user["email"], "How's YardWatch working for you?", FEEDBACK_BODY, unsubscribe_url,
+                html_body=render_feedback_request_html(),
+            )
+        else:
+            win_backs += try_email(
+                user["email"], "We're still watching for your cars", WIN_BACK_BODY, unsubscribe_url,
+                html_body=render_win_back_html(),
+            )
+
+    print(f"Weekly digest sent: {feedback_requests} feedback requests, {win_backs} win-back emails.")
+
+
+if __name__ == "__main__":
+    send_weekly_digest()

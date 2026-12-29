@@ -1,56 +1,108 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon, plate, password_field %}
+{% block title %}YardWatch | Settings{% endblock %}
+
+{% macro switch(name, on, title, text) %}
+<label class="switch">
+  <span><b>{{ title }}</b>{{ text }}</span>
+  <input type="checkbox" role="switch" name="{{ name }}"{{ " checked" if on }}>
+</label>
+{% endmacro %}
+
+{% macro look(theme, name, text) %}
+<label class="look" data-theme="{{ theme }}">
+  <input type="radio" name="look" value="{{ theme }}" data-theme-pick>
+  <span class="look-sample" aria-hidden="true">{{ plate(47, true) }}<i></i><i></i></span>
+  <span class="look-name"><b>{{ name }}</b>{{ text }}</span>
+</label>
+{% endmacro %}
+
 {% block content %}
-<h2>Settings</h2>
+<div class="wrap page settings">
+  <header class="page-head">
+    <div>
+      <h1>Settings</h1>
+      <p class="lede">You’re logged in as {{ email }}. Changes save as you make them.</p>
+    </div>
+  </header>
 
-<h3>Profile</h3>
-<form method="post" class="stack">
-    <label>First Name
-        <input type="text" name="first_name" value="{{ first_name }}" placeholder="What should we call you?">
-    </label>
+  <form method="post" action="{{ url_for('routes.settings') }}" data-autosave>
+    <section class="setting" id="emails">
+      <div>
+        <h2>Emails</h2>
+        <p>We send these right after we check the yards.</p>
+      </div>
+      <div class="switches">
+        {{ switch("notify_watchlist_matches", notify_watchlist_matches, "Your matches", "The yard and row of every new car that fits one of your watches.") }}
+        {{ switch("notify_recently_found", notify_recently_found, "Every new car", "Everything the yards add, any make or model. That can be four emails a day.") }}
+        {{ switch("notify_daily_summary", notify_daily_summary, "Daily summary", "How many cars each yard has, once a day.") }}
+      </div>
+    </section>
 
-    <h4>Email Alerts</h4>
-    <label class="checkbox-row">
-        <input type="checkbox" name="notify_daily_summary" {% if notify_daily_summary %}checked{% endif %}>
-        Daily summary (totals per yard, once a day)
-    </label>
-    <label class="checkbox-row">
-        <input type="checkbox" name="notify_recently_found" {% if notify_recently_found %}checked{% endif %}>
-        Recently found (every new car, any make/model)
-    </label>
-    <label class="checkbox-row">
-        <input type="checkbox" name="notify_watchlist_matches" {% if notify_watchlist_matches %}checked{% endif %}>
-        My watchlist matches (only new cars matching my own watchlist)
-    </label>
+    <section class="setting" id="yards">
+      <div>
+        <h2>Yards</h2>
+        <p>Pick the ones you’d drive to and we’ll only email you about cars there. The daily summary always covers them all.</p>
+      </div>
+      <div>
+        <fieldset class="chips picks">
+          <legend class="sr">Yards to email you about</legend>
+          <label class="chip"><input type="checkbox" data-every-yard{{ " checked" if not preferred_yards }}><span>{{ icon("check") }}Every yard</span></label>
+          {% for yard in all_yards %}
+          <label class="chip"><input type="checkbox" name="preferred_yards" value="{{ yard }}" data-short="{{ yard|yard_short }}"{{ " checked" if yard in preferred_yards }}><span>{{ icon("check") }}{{ yard|yard_short }}</span></label>
+          {% endfor %}
+        </fieldset>
+        <p class="hint" id="yards-note" role="status"></p>
+      </div>
+    </section>
 
-    <h4>Which Yards</h4>
-    <p class="auth-lede">Leave all unchecked to get alerts from every yard. Check specific ones to only hear about those.</p>
-    {% for yard in all_yards %}
-        <label class="checkbox-row">
-            <input type="checkbox" name="preferred_yards" value="{{ yard }}" {% if yard in preferred_yards %}checked{% endif %}>
-            {{ yard }}
-        </label>
-    {% endfor %}
+    <section class="setting">
+      <div>
+        <h2>Name</h2>
+        <p>So we know what to call you.</p>
+      </div>
+      <div class="field short">
+        <label for="first_name">First name <span class="opt">(optional)</span></label>
+        <input id="first_name" type="text" name="first_name" value="{{ first_name or '' }}" autocomplete="given-name" maxlength="60">
+      </div>
+    </section>
+    <noscript><button class="btn main" type="submit">Save</button></noscript>
+  </form>
 
-    <button type="submit">Save</button>
-</form>
+  <section class="setting">
+    <div>
+      <h2>Look</h2>
+      <p>Bright is easier to read in full sun. Each phone or computer keeps its own.</p>
+    </div>
+    <fieldset class="looks">
+      <legend class="sr">Look</legend>
+      {{ look("dark", "Dark", "Easy on the eyes") }}
+      {{ look("bright", "Bright", "For out in the yard") }}
+    </fieldset>
+  </section>
 
-<h3>Change Password</h3>
-<form method="post" action="{{ url_for('routes.change_password') }}" class="stack">
-    <label>Current Password
-        <input type="password" name="current_password" required>
-    </label>
-    <label>New Password
-        <input type="password" name="new_password" required>
-    </label>
-    <label>Confirm New Password
-        <input type="password" name="confirm_new_password" required>
-    </label>
-    <button type="submit">Update Password</button>
-</form>
+  <section class="setting" id="password">
+    <div>
+      <h2>Password</h2>
+      <p>Forgot the current one? <a href="{{ url_for('routes.logout') }}">Log out</a> and use the reset link on the log-in page.</p>
+    </div>
+    <form class="password-form" method="post" action="{{ url_for('routes.change_password') }}">
+      <input type="text" name="username" value="{{ email }}" autocomplete="username" hidden>
+      {% call password_field("current_password", "Current password", "current-password") %}{% endcall %}
+      {% call password_field("new_password", "New password", "new-password", hint="At least 8 characters.") %}{% endcall %}
+      {% call password_field("confirm_new_password", "New password again", "new-password") %}{% endcall %}
+      <button class="btn" type="submit" data-busy="Updating…">Update password</button>
+    </form>
+  </section>
 
-<h3>Delete Account</h3>
-<p>This permanently deletes your account, your watchlist, and your spotted marks. There's no undoing it.</p>
-<form method="post" action="{{ url_for('routes.account_delete') }}" onsubmit="return confirm('Permanently delete your YardWatch account? This can\'t be undone.');">
-    <button type="submit">Delete My Account</button>
-</form>
+  <section class="setting">
+    <div>
+      <h2>Delete account</h2>
+      <p>Deletes your account and everything in it for good: your watchlist, your spotted marks, and any feedback you’ve sent.</p>
+    </div>
+    <form method="post" action="{{ url_for('routes.account_delete') }}" data-ask="Delete your account?" data-ask-text="This permanently deletes your watchlist, your spotted marks, and any feedback you’ve sent. There’s no undoing it." data-ask-yes="Delete my account" data-ask-no="Keep it" data-ask-bad>
+      <button class="btn bad" type="submit">Delete my account</button>
+    </form>
+  </section>
+</div>
 {% endblock %}

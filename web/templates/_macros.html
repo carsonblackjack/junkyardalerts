@@ -1,0 +1,87 @@
+{# Small pieces every page builds from. #}
+
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="#i-{{ name }}"></use></svg>{% endmacro %}
+
+{% macro logo() %}
+<a class="logo" href="{{ url_for('routes.index') }}" aria-label="YardWatch home">
+  <svg viewBox="0 0 339 202" aria-hidden="true"><use href="#yw-car"></use></svg>
+  <span aria-hidden="true">Yard<b>Watch</b></span>
+</a>
+{% endmacro %}
+
+{# The row number, on a yard-sign plate. Orange means it matches one of your watches. #}
+{% macro plate(row, mine=false) %}
+<span class="plate{{ ' on' if mine }}{{ ' long' if row|string|length > 4 }}"><small>Row</small>{{ row or "?" }}</span>
+{% endmacro %}
+
+{# One car in a list. With spot=true it gets the "Spotted" box from Explore. #}
+{% macro find_row(car, spot=false) %}
+<li class="find">
+  {{ plate(car.row, car.mine) }}
+  <b class="find-car">{{ car.year }} {{ car.name|unsplit }}</b>
+  <span class="find-yard"><span class="full">{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span><span class="brief">{{ car.yard|yard_short }}</span></span>
+  <time class="find-day" datetime="{{ car.date }}" title="{{ car.date|us_date }}">{{ car.date|day_found }}</time>
+  {% if spot %}
+  <label class="spot"><input type="checkbox" data-spotted="{{ car.id }}"{{ " checked" if car.spotted }}><span>Spotted<i class="sr"> the {{ car.year }} {{ car.name }} in row {{ car.row }}</i></span></label>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro flashes() %}
+{% with messages = get_flashed_messages(with_categories=true) %}
+{% if messages %}
+<div class="flashes">
+  {% for category, message in messages %}
+  <div class="flash {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
+    {{ icon("alert" if category == "error" else "check" if category == "success" else "info") }}
+    <span>{{ message|curly }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+{% endmacro %}
+
+{% macro email_field(value="", autofocus=false, name="email") %}
+<div class="field">
+  <label for="email">Email</label>
+  <input id="email" type="email" name="{{ name }}" value="{{ value }}" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required{{ " autofocus" if autofocus }}>
+</div>
+{% endmacro %}
+
+{% macro password_field(id, label, autocomplete, hint="", link=none) %}
+<div class="field">
+  <label for="{{ id }}">{{ label }}</label>
+  <div class="pass">
+    <input id="{{ id }}" type="password" name="{{ id }}" autocomplete="{{ autocomplete }}" required{% if autocomplete == "new-password" %} minlength="8"{% endif %}{% if hint %} aria-describedby="{{ id }}-hint"{% endif %}>
+    <button type="button" data-reveal="{{ id }}" aria-label="Show password">Show</button>
+  </div>
+  {% if hint %}<span class="hint" id="{{ id }}-hint">{{ hint }}</span>{% endif %}
+  {{ caller() if caller }}
+</div>
+{% endmacro %}
+
+{% macro bot_check(site_key) %}
+<div class="cf-turnstile" data-sitekey="{{ site_key }}" data-theme="dark" data-size="flexible"></div>
+{% endmacro %}
+
+{% macro make_options(makes, selected="", blank="Pick a make") %}
+<option value="">{{ blank }}</option>
+{% if selected and selected not in makes %}<option value="{{ selected }}" selected>{{ selected|make_name }}</option>{% endif %}
+{% for make in makes %}<option value="{{ make }}"{{ " selected" if make == selected }}>{{ make|make_name }}</option>{% endfor %}
+{% endmacro %}
+
+{% macro year_options(years, selected="", blank="Any") %}
+<option value="">{{ blank }}</option>
+{% for year in years|reverse %}<option value="{{ year }}"{{ " selected" if year == selected }}>{{ year }}</option>{% endfor %}
+{% endmacro %}
+
+{# Make, model, and years in one bar. Wrap it in a form with class "picker" and data-car-picker. #}
+{% macro picker_fields(makes, years, id="pick", make="", model="", models=(), year_from="", year_to="", make_blank="Pick a make", required=true) %}
+<div class="pick"><label for="{{ id }}-make">Make</label><select id="{{ id }}-make" name="make"{{ " required" if required }}>{{ make_options(makes, make, make_blank) }}</select></div>
+<div class="pick"><label for="{{ id }}-model">Model</label><select id="{{ id }}-model" name="model"><option value="">Any model</option>
+{% for name in models %}<option value="{{ name }}"{{ " selected" if name == model }}>{{ name|model_name }}</option>{% endfor %}
+</select></div>
+<div class="pick"><label for="{{ id }}-from">From</label><select id="{{ id }}-from" name="year_from">{{ year_options(years, year_from, "Any year") }}</select></div>
+<div class="pick"><label for="{{ id }}-to">To</label><select id="{{ id }}-to" name="year_to">{{ year_options(years, year_to, "Any year") }}</select></div>
+{% endmacro %}

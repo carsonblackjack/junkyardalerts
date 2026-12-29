@@ -1,103 +1,104 @@
-{% extends "base.html" %}
-{% block content %}
-<h2>Explore</h2>
-<p>Pick a yard if you're standing in one right now, or leave it blank to browse everything. Check off cars you've actually seen in person - those checks clear themselves after 60 days.</p>
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon, find_row, picker_fields %}
+{% block title %}YardWatch | Explore{% endblock %}
 
-<form method="get" action="{{ url_for('routes.explore') }}">
-    <label>Yard
-        <select name="yard">
-            <option value="">All yards</option>
-            {% for yard in yards %}
-                <option value="{{ yard }}" {% if yard == selected_yard %}selected{% endif %}>{{ yard }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Year From (optional)
-        <select name="year_from" id="year-from-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}" {% if year == selected_year_from %}selected{% endif %}>{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Year To (optional)
-        <select name="year_to" id="year-to-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}" {% if year == selected_year_to %}selected{% endif %}>{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Make (optional)
-        <select name="make" id="make-select">
-            <option value="">Any make</option>
-            {% for make in makes %}
-                <option value="{{ make }}" {% if make == selected_make %}selected{% endif %}>{{ make }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Model (optional)
-        <select name="model" id="model-select">
-            <option value="">Any model</option>
-            {% if selected_model %}
-                <option value="{{ selected_model }}" selected>{{ selected_model }}</option>
-            {% endif %}
-        </select>
-    </label>
-    <button type="submit">Filter</button>
-    <a class="button-ghost" href="{{ url_for('routes.explore') }}">Reset</a>
+{% macro page_link(number, label=none, name="") %}
+<a href="{{ url_for('routes.explore') }}?{{ explore_query(page=number if number > 1 else '', **active) }}"{% if number == page and not label %} aria-current="page"{% endif %} aria-label="{{ name or 'Page ' ~ number }}">{{ label or number|commas }}</a>
+{% endmacro %}
+
+{% macro watch_button(style="") %}
+<form method="post" action="{{ url_for('routes.watchlist_add') }}">
+  {% for field in ("make", "model", "year_from", "year_to") %}<input type="hidden" name="{{ field }}" value="{{ filters[field] }}">{% endfor %}
+  <button class="btn small {{ style }}" type="submit">{{ icon("plus") }}Watch for {{ watch_text(filters.make, filters.model, filters.year_from, filters.year_to) }}</button>
 </form>
+{% endmacro %}
 
-{% if vehicles %}
-    {% set filter_args = {'yard': selected_yard, 'make': selected_make, 'model': selected_model, 'year_from': selected_year_from, 'year_to': selected_year_to} %}
-    <div class="result-bar">
-        <p class="result-count">Showing {{ range_start }}&ndash;{{ range_end }} of {{ total_count }}</p>
-        <a class="export-link" href="{{ url_for('routes.explore_export', page=page, **filter_args) }}" download>Export this page (CSV)</a>
+{% block content %}
+<div class="wrap page explore">
+  <header class="page-head">
+    <div>
+      <h1>Explore</h1>
+      <p class="lede">Every car in every yard. Going for the ones you’re watching? <a href="{{ url_for('routes.walk_yards') }}">Use your walk list</a>.</p>
     </div>
-    <table>
-        <thead>
-            <tr>
-                <th>Spotted</th>
-                <th>Year</th>
-                <th>Make</th>
-                <th>Model</th>
-                <th>Row</th>
-                <th>Yard</th>
-                <th>Found</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for vehicle_id, year, make, model, row_location, yard, date_found, is_spotted in vehicles %}
-                <tr>
-                    <td>
-                        <input type="checkbox" class="spotted-checkbox" data-vehicle-id="{{ vehicle_id }}" {% if is_spotted %}checked{% endif %}>
-                    </td>
-                    <td class="mono">{{ year }}</td>
-                    <td>{{ make }}</td>
-                    <td>{{ model }}</td>
-                    <td class="mono">{{ row_location }}</td>
-                    <td>{{ yard }}</td>
-                    <td>{{ date_found|us_date }}</td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+  </header>
+
+  <form class="filters" id="filters" action="{{ url_for('routes.explore') }}" data-car-picker autocomplete="off" aria-label="Filter the yards">
+    <fieldset class="chips yard-chips">
+      <legend class="sr">Yard</legend>
+      <label class="chip"><input type="radio" name="yard" value=""{{ " checked" if not filters.yard }}><span>All yards</span></label>
+      {% for yard in yards %}
+      <label class="chip"><input type="radio" name="yard" value="{{ yard }}"{{ " checked" if yard == filters.yard }}><span>{{ yard|yard_short }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <div class="filter-more">
+      {% if has_watches %}
+      <label class="chip toggle"><input type="checkbox" name="watched" value="1"{{ " checked" if watched }}><span>{{ icon("plate") }}Only my watches</span></label>
+      {% endif %}
+      <button class="btn small fold-button" type="button" data-toggle="car-filter" aria-expanded="{{ 'true' if filters.make or filters.year_from or filters.year_to else 'false' }}" aria-controls="car-filter">{{ icon("sliders") }}Pick a car</button>
+    </div>
+    <div class="picker fold{{ ' open' if filters.make or filters.year_from or filters.year_to }}" id="car-filter">
+      {{ picker_fields(makes, years, id="filter", make=filters.make, model=filters.model, models=models, year_from=filters.year_from, year_to=filters.year_to, make_blank="Any make", required=false) }}
+    </div>
+    <noscript><button class="btn main" type="submit">Show</button></noscript>
+  </form>
+
+  {# Changing a filter swaps in every part marked data-swap. #}
+  <div class="results-head">
+    <p class="results-count" id="results-count" role="status" data-swap><b>{{ total_count|commas }}</b> {{ "vehicle" if total_count == 1 else "vehicles" }}{% if total_pages > 1 %}<span class="big-only">, showing {{ range_start|commas }}–{{ range_end|commas }}</span>{% endif %}</p>
+    <div class="results-chips" id="results-chips" data-swap>
+      {% if chips %}
+      <ul class="chips" aria-label="Filters on">
+        {% for chip in chips %}
+        <li><a class="chip" href="{{ url_for('routes.explore') }}?{{ chip.query }}" aria-label="Remove filter: {{ chip.label }}"><span>{{ chip.label }}{{ icon("x") }}</span></a></li>
+        {% endfor %}
+        <li class="clear{{ ' phone-only' if chips|length == 1 }}"><a class="btn plain small" href="{{ url_for('routes.explore') }}">Clear all</a></li>
+      </ul>
+      {% endif %}
+      {% if can_watch and finds %}{{ watch_button("line") }}{% endif %}
+    </div>
+    <div class="results-tools">
+      <label class="sort"><span>Sort by</span>
+        <select name="sort" form="filters">
+          {% for value, name in (("newest", "Newest finds"), ("row", "Row number"), ("year", "Year, newest first"), ("oldest", "Year, oldest first"), ("make", "Make and model")) %}
+          <option value="{{ value }}"{{ " selected" if value == sort }}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <span id="results-export" data-swap>{% if finds %}<a class="btn small export" href="{{ url_for('routes.explore_export') }}?{{ explore_query(page=page, **active) }}" download title="Download this page as a spreadsheet, with blank columns for a pull list">{{ icon("file") }}<span>Export page<i class="sr"> as a spreadsheet (CSV)</i></span></a>{% endif %}</span>
+    </div>
+  </div>
+
+  <div class="results" id="results" data-swap data-checks="{{ session.user_id }}" data-made="{{ made }}">
+    {% if finds %}
+    <ul class="finds">
+      {% for car in finds %}
+      {% if sort == "row" and loop.changed(car.yard) %}
+      <li class="yard-head"><h2>{{ car.yard|yard_city }}</h2><span>{{ car.yard|yard_company }}</span></li>
+      {% endif %}
+      {{ find_row(car, spot=true) }}
+      {% endfor %}
+    </ul>
 
     {% if total_pages > 1 %}
-        <nav class="pagination">
-            {% if page > 1 %}
-                <a href="{{ url_for('routes.explore', page=page-1, **filter_args) }}">&larr; Previous</a>
-            {% endif %}
-            <span class="page-indicator">Page {{ page }} of {{ total_pages }}</span>
-            {% if page < total_pages %}
-                <a href="{{ url_for('routes.explore', page=page+1, **filter_args) }}">Next &rarr;</a>
-            {% endif %}
-        </nav>
+    <nav class="pager" aria-label="Pages">
+      {% if page > 1 %}{{ page_link(page - 1, icon("back"), "Previous page") }}{% endif %}
+      {% for number in pages %}
+      {% if number %}{{ page_link(number) }}{% else %}<span aria-hidden="true">…</span>{% endif %}
+      {% endfor %}
+      {% if page < total_pages %}{{ page_link(page + 1, icon("arrow"), "Next page") }}{% endif %}
+    </nav>
     {% endif %}
-{% else %}
-    <p>No vehicles match those filters.</p>
-{% endif %}
 
-<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
-<script src="{{ url_for('static', filename='explore.js') }}"></script>
+    {% else %}
+    <div class="empty">
+      <h2>None in the yards right now</h2>
+      <p>{% if can_watch %}Watch for it and we’ll email you the yard and row when one shows up.{% elif filters.make %}You’re already watching for this one, so we’ll email you when it shows up.{% else %}Try taking a filter off.{% endif %}</p>
+      <div class="empty-actions">
+        {% if can_watch %}{{ watch_button("main") }}{% endif %}
+        <a class="btn small" href="{{ url_for('routes.explore') }}">Clear filters</a>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

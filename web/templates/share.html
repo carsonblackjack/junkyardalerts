@@ -1,27 +1,37 @@
-{% extends "auth_dark.html" %}
-{% block title %}{% if link %}{{ message.headline }}{% else %}YardWatch{% endif %}{% endblock %}
-{% block head_extra %}
+{% extends "layout_solo.html" %}
+{% block title %}{{ message.headline if link else "YardWatch" }}{% endblock %}
+{% block description %}{{ message.summary|curly if link else "This link isn’t active anymore." }}{% endblock %}
+{% block social %}
+<meta name="robots" content="noindex">
 {% if link %}
-<meta name="description" content="{{ message.summary }}">
 <meta property="og:title" content="{{ message.headline }}">
 <meta property="og:description" content="Sign up free on YardWatch to see the yard and row, and get an email when more show up.">
 <meta property="og:url" content="{{ share_url }}">
 <meta property="og:type" content="website">
 <meta property="og:image" content="{{ website_url }}/static/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="robots" content="noindex">
 {% endif %}
 {% endblock %}
+
 {% block content %}
 {% if link %}
-    <div class="mono authtag"><span class="blink"></span>IN THE YARDS</div>
-    <h1 class="disp authtitle sharetitle">{{ message.headline }}</h1>
-    <p class="authlede">{{ message.summary }} Sign up free and we'll put it on your watchlist, and email you when another one shows up.</p>
-    <a class="btn btn-hot authsubmit" href="{{ url_for('routes.share_join', code=link.code) }}">{{ message.button }}</a>
-    <p class="authalt">Already have an account? <a href="{{ url_for('routes.share_join', code=link.code) }}">Add it to my watchlist</a></p>
+<h1 class="long">{{ (message.title or message.headline)|unsplit }}</h1>
+{% if message.count %}
+<p class="lede">{% if link.year_from or link.year_to %}Model year{{ "s" if link.year_from != link.year_to }} {{ years_text(link.year_from, link.year_to) }}. {% endif %}Sign up free to see the yard and row for {{ "it" if message.count == 1 else "each one" }}. We’ll put it on your watchlist and email you when another one shows up.</p>
 {% else %}
-    <h1 class="disp authtitle">Link ended</h1>
-    <p class="authlede">This link isn't active anymore. You can still join and watch for any car you like.</p>
-    <a class="btn btn-hot authsubmit" href="{{ url_for('routes.register') }}">Sign up free</a>
+<p class="lede">{{ message.summary|curly }}</p>
 {% endif %}
+<div class="actions">
+  <a class="btn main" href="{{ url_for('routes.share_join', code=link.code) }}">{{ message.button }}</a>
+  <a class="btn" href="{{ url_for('routes.share_join', code=link.code, account=1) }}">I have an account</a>
+</div>
+{% else %}
+<h1>That link has ended.</h1>
+<p class="lede">You can still join and watch for any car you like.</p>
+<div class="actions"><a class="btn main" href="{{ url_for('routes.register') }}">Sign up free</a></div>
+{% endif %}
+{% endblock %}
+
+{% block scene %}
+<div class="yard scene" data-yard data-cars="{{ yard_cars() }}" data-lit="{{ message.shapes if link }}"{% if link %} data-seed="{{ picture_key(link.make, link.model, link.year_from, link.year_to) }}"{% endif %} aria-hidden="true"></div>
 {% endblock %}

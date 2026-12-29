@@ -9,7 +9,7 @@ ALL_MAKES = [
     "CHRYSLER", "DAEWOO", "DATSUN", "DODGE", "FIAT", "FORD", "GEO", "GMC",
     "HONDA", "HYUNDAI", "IBIZA", "INFINITI", "INTERNATIONAL", "ISUZU",
     "JAGUAR", "JEEP", "KIA", "LAND ROVER", "LEXUS", "LINCOLN", "MAZDA",
-    "MERCEDES-BENZ", "MERCURY", "MINI", "MITSUBISHI", "NASH", "NISSAN",
+    "MERCEDES-BENZ", "MERCURY", "MG", "MINI", "MITSUBISHI", "NASH", "NISSAN",
     "OLDSMOBILE", "OPEL", "PACKARD", "PEUGEOT", "PLYMOUTH", "PONTIAC",
     "PORSCHE", "RAM", "SAAB", "SATURN", "SCION", "SMART", "STUDEBAKER",
     "SUBARU", "SUZUKI", "TOYOTA", "TRIUMPH", "VOLKSWAGEN", "VOLVO",
@@ -39,7 +39,7 @@ class JalopyScraper:
             "VehicleModel": model
         }
 
-        response = requests.post(self.URL, data=payload)
+        response = requests.post(self.URL, data=payload, timeout=20)
 
         if response.status_code != 200:
             raise Exception(f"Website returned {response.status_code}")

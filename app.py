@@ -1,14 +1,11 @@
-import os
 import sys
 
-import sentry_sdk
 from dotenv import load_dotenv
 
-load_dotenv()
+from error_reports import start_error_reports
 
-SENTRY_DSN = os.getenv("SENTRY_DSN")
-if SENTRY_DSN:
-    sentry_sdk.init(dsn=SENTRY_DSN, send_default_pii=False)
+load_dotenv()
+start_error_reports()
 
 from scrape_job import run_scrape
 

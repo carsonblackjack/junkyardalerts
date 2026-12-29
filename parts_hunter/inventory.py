@@ -12,6 +12,8 @@ import time
 from datetime import date, datetime, timezone
 
 from database import database as db
+from database.database import squash
+from local_time import today
 
 # Each yard the scraper checks. "name" is how the yard is stored in the
 # database; "id" is the short handle Claude passes back to us.
@@ -28,19 +30,11 @@ YARDS_BY_NAME = {yard["name"]: yard for yard in YARDS}
 
 MAX_VEHICLES_PER_SEARCH = 25
 
-# Common nicknames for makes, keyed by the squashed form (see squash()).
+# Other names for makes, keyed by the squashed form (see squash()).
 MAKE_ALIASES = {
-    "CHEVY": "CHEVROLET",
-    "VW": "VOLKSWAGEN",
-    "VOLKS": "VOLKSWAGEN",
-    "MERCEDES": "MERCEDESBENZ",
-    "BENZ": "MERCEDESBENZ",
-    "MB": "MERCEDESBENZ",
-    "LANDROVER": "LANDROVER",
+    **db.MAKE_NICKNAMES,
     "RANGEROVER": "LANDROVER",
-    "INFINITY": "INFINITI",
     "ALFA": "ALFAROMEO",
-    "OLDS": "OLDSMOBILE",
     "CHRYSLERDODGE": "DODGE",
     "DODGERAM": "RAM",
 }
@@ -49,16 +43,6 @@ MAKE_ALIASES = {
 class InventoryError(ValueError):
     """A problem with what was asked for (bad yard id, bad year, ...).
     The message is shown to Claude so it can fix its request."""
-
-
-def squash(text):
-    """Uppercase and drop everything but letters and digits, so "CR-V",
-    "crv" and "Cr-v" all become "CRV"."""
-    return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
-
-
-def words(text):
-    return re.findall(r"[A-Z0-9]+", str(text or "").upper())
 
 
 def read_only_connection():
@@ -106,7 +90,7 @@ def _age_hours(value):
 
 def _days_out(first_seen):
     try:
-        return (date.today() - date.fromisoformat(str(first_seen)[:10])).days
+        return max((today() - date.fromisoformat(str(first_seen)[:10])).days, 0)
     except ValueError:
         return None
 
@@ -162,12 +146,12 @@ def list_yards():
 
 # Every make/model name we've stored, across all yards. Used for "did you
 # mean" hints. Cached briefly since it only changes when the scraper runs.
-_known_cache = {"at": 0.0, "models": {}}
+_known_cache = {"at": None, "models": {}}
 KNOWN_CACHE_SECONDS = 300
 
 
 def _known_models():
-    if time.monotonic() - _known_cache["at"] > KNOWN_CACHE_SECONDS:
+    if _known_cache["at"] is None or time.monotonic() - _known_cache["at"] > KNOWN_CACHE_SECONDS:
         models = {}
         for make, model in _query("SELECT DISTINCT make, model FROM vehicles"):
             models.setdefault(make, set()).add(model)

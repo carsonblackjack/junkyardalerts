@@ -1,0 +1,36 @@
+{# One task, one page: logging in, signing up, a shared link, an error. #}
+{% extends "base.html" %}
+{% from "_macros.html" import logo, flashes %}
+{% block body_class %}solo{% endblock %}
+{% block body %}
+<header class="top">
+  <div class="wrap">
+    {{ logo() }}
+    <nav aria-label="Main">
+      {% block nav_links %}<a href="{{ url_for('routes.login') }}">Log in</a>{% endblock %}
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <div class="wrap{% block wrap_class %}{% endblock %}">
+    <div>
+      {{ flashes() }}
+      {% block content %}{% endblock %}
+    </div>
+    {% block panel %}{% endblock %}
+  </div>
+  {% block scene %}<div class="yard scene" data-yard data-cars="{{ yard_cars() }}" data-lit="1" data-keep="0 0.55" aria-hidden="true"></div>{% endblock %}
+</main>
+<footer class="foot slim">
+  <div class="wrap">
+    <p>Junkyard inventory, watched for you.</p>
+    <ul>
+      <li><a href="{{ url_for('routes.terms') }}">Terms</a></li>
+      <li><a href="{{ url_for('routes.privacy') }}">Privacy</a></li>
+      <li><a href="{{ url_for('routes.eula') }}">EULA</a></li>
+    </ul>
+  </div>
+</footer>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('site/cars.js') }}" defer></script>
+<script src="{{ asset('site/yard.js') }}" defer></script>{% endblock %}
