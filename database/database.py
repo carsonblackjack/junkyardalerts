@@ -523,13 +523,15 @@ def get_invite_codes():
 
 def delete_user_account(user_id):
     """Permanently delete a user and everything tied to their account -
-    watchlist, spotted marks, and the account itself. Doesn't touch
-    search_log, since that's never linked to a user in the first place."""
+    watchlist, spotted marks, log-in history, and the account itself.
+    Postgres won't delete a user while any of these rows still point at
+    them, so they go first. Doesn't touch search_log, since that's never
+    linked to a user in the first place."""
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute(_q("DELETE FROM watchlist WHERE user_id = ?"), (user_id,))
-    cursor.execute(_q("DELETE FROM spotted WHERE user_id = ?"), (user_id,))
+    for table in ("watchlist", "spotted", "login_log", "password_reset_tokens"):
+        cursor.execute(_q(f"DELETE FROM {table} WHERE user_id = ?"), (user_id,))
     cursor.execute(_q("DELETE FROM users WHERE id = ? AND is_super_admin = 0"), (user_id,))
 
     conn.commit()
@@ -819,7 +821,7 @@ def get_top_searches(limit=15):
         SELECT UPPER(TRIM(query)) AS normalized_query, COUNT(*) AS times_searched
         FROM search_log
         GROUP BY normalized_query
-        ORDER BY times_searched DESC
+        ORDER BY times_searched DESC, normalized_query
         LIMIT ?
     """), (limit,))
     results = cursor.fetchall()
@@ -1018,7 +1020,7 @@ def get_matches_grouped(user_id):
             AND (? = '' OR UPPER(model) = UPPER(?))
             AND (? = '' OR year >= ?)
             AND (? = '' OR year <= ?)
-            ORDER BY date_found DESC
+            ORDER BY date_found DESC, year DESC, model, yard, row_location
         """), (make, model, model, year_from, year_from, year_to, year_to))
         matches = cursor.fetchall()
         groups.append((make, model, year_from, year_to, matches))
@@ -1112,10 +1114,10 @@ def search_vehicles(query, limit=100):
         conditions.append("1=1")
 
     if year_word:
-        order_clause = "CASE WHEN year = ? THEN 0 ELSE 1 END, date_found DESC"
+        order_clause = "CASE WHEN year = ? THEN 0 ELSE 1 END, date_found DESC, id DESC"
         order_params = [year_word]
     else:
-        order_clause = "date_found DESC"
+        order_clause = "date_found DESC, id DESC"
         order_params = []
 
     cursor.execute(_q(f"""

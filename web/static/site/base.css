@@ -140,6 +140,11 @@ time, .num { font-variant-numeric: tabular-nums; }
   .fold-button { display: inline-flex; }
   .fold:not(.open) { display: none; }
 }
+@media (scripting: none) {
+  .fold-button { display: none; }
+  .fold:not(.open) { display: block; }
+  .picker.fold:not(.open) { display: grid; }
+}
 
 /* ---- Form fields ---- */
 .field { display: grid; gap: 7px; min-width: 0; align-content: start; }
@@ -174,7 +179,7 @@ input[type="checkbox"]:checked {
   background-color: var(--orange); border-color: var(--orange);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230D0E0E' stroke-width='2.6'%3E%3Cpath d='M2.5 8.5l3.6 3.6 7.4-8'/%3E%3C/svg%3E");
 }
-.check { display: flex; align-items: flex-start; gap: 12px; font-size: 1rem; line-height: 1.45; color: var(--text-2); cursor: pointer; }
+.check { display: flex; align-items: flex-start; gap: 12px; padding-block: 10px; margin-block: -10px; font-size: 1rem; line-height: 1.45; color: var(--text-2); cursor: pointer; }
 .pass { position: relative; }
 .pass input { padding-right: 76px; }
 .pass button { position: absolute; right: 4px; top: 50%; height: 42px; margin-top: -21px; padding: 0 12px; border: 0; background: none; color: var(--text-2); font-size: .9375rem; font-weight: 600; cursor: pointer; }
@@ -247,12 +252,12 @@ input[type="checkbox"]:checked {
 .flash.success .icon { color: var(--good); }
 .flash.error { background: var(--bad-bg); }
 .flash.error .icon { color: var(--bad); }
-.flash > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flash > span { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .flash form, .flash button { flex: none; }
 .flash button.undo { margin: -7px -8px -7px 0; min-height: 38px; }
 
 /* ---- Logo ---- */
-.logo { display: inline-flex; align-items: center; gap: 11px; color: var(--text); text-decoration: none; }
+.logo { display: inline-flex; align-items: center; gap: 11px; min-height: 44px; margin-block: -10px; color: var(--text); text-decoration: none; }
 .logo svg { width: 45px; height: 27px; fill: var(--orange); flex: none; }
 .logo span { font: 900 1.6875rem/1 var(--display); text-transform: uppercase; letter-spacing: .025em; }
 .logo b { font-weight: inherit; color: var(--orange); }
@@ -276,7 +281,7 @@ input[type="checkbox"]:checked {
 .foot .logo span { font-size: 1.5rem; }
 .foot p { max-width: 54ch; margin-top: 14px; font-size: .9375rem; color: var(--text-3); }
 .foot ul { display: flex; flex-wrap: wrap; gap: 4px 28px; }
-.foot li a { display: inline-flex; align-items: center; min-height: 40px; color: var(--text-2); text-decoration: none; }
+.foot li a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--text-2); text-decoration: none; }
 .foot li a:hover { color: var(--text); text-decoration: underline; }
 @media (max-width: 720px) {
   .foot .wrap { grid-template-columns: 1fr; }
@@ -311,8 +316,8 @@ input[type="checkbox"]:checked {
 .panel .btn.wide { min-height: 56px; font-size: 1.0625rem; }
 .panel .after { margin-top: 18px; color: var(--text-2); }
 .panel .after + .after { margin-top: 4px; }
-.panel .after a, .panel .forgot { display: inline-flex; align-items: center; min-height: 32px; }
-.panel .forgot { font-size: .9375rem; margin-top: -4px; justify-self: start; }
+.panel .after a, .panel .forgot { display: inline-flex; align-items: center; min-height: 44px; margin-block: -6px; }
+.panel .forgot { font-size: .9375rem; margin-top: -10px; justify-self: start; }
 @media (max-width: 900px) {
   .solo main > .split { grid-template-columns: minmax(0, 1fr); padding-bottom: 260px; }
   .solo .scene { height: 300px; }

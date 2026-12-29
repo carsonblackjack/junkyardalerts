@@ -1215,6 +1215,7 @@ def share_join(code):
     send them to sign up (or add it right away if they're logged in)."""
     link = get_share_link(code.lower())
     if not link:
+        flash("That link has ended, but you can still watch for any car you like.", "info")
         return redirect(url_for("routes.register"))
 
     bump_share_link(link["code"], "taps")

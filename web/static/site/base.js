@@ -40,14 +40,17 @@
     var button = event.submitter;
     if (button && button.classList.contains('btn')) {
       button.setAttribute('aria-busy', 'true');
-      if (button.dataset.busy) button.textContent = button.dataset.busy;
+      if (button.dataset.busy) { button.dataset.idle = button.textContent; button.textContent = button.dataset.busy; }
     }
   });
   // Coming back with the Back button shows a fresh form.
   window.addEventListener('pageshow', function (event) {
     if (!event.persisted) return;
     document.querySelectorAll('form[data-sent]').forEach(function (form) { delete form.dataset.sent; });
-    document.querySelectorAll('[aria-busy="true"]').forEach(function (button) { button.removeAttribute('aria-busy'); });
+    document.querySelectorAll('.btn[aria-busy="true"]').forEach(function (button) {
+      button.removeAttribute('aria-busy');
+      if (button.dataset.idle) button.textContent = button.dataset.idle;
+    });
   });
 
   /* Car pickers. In any form marked data-car-picker, choosing a make fills

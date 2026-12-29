@@ -22,7 +22,7 @@
     </div>
   </header>
 
-  <form class="filters" id="filters" action="{{ url_for('routes.explore') }}" data-car-picker aria-label="Filter the yards">
+  <form class="filters" id="filters" action="{{ url_for('routes.explore') }}" data-car-picker autocomplete="off" aria-label="Filter the yards">
     <fieldset class="chips yard-chips">
       <legend class="sr">Yard</legend>
       <label class="chip"><input type="radio" name="yard" value=""{{ " checked" if not filters.yard }}><span>All yards</span></label>

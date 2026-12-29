@@ -76,12 +76,12 @@
 /* ---- Watches ---- */
 .add .picker { grid-template-columns: 1.15fr 1.25fr .95fr .95fr auto; }
 .add .picker > .btn { padding-inline: 22px; font-size: 1.0625rem; }
-.add .pick select { padding-inline: 18px 34px; background-position-x: right 13px; }
+.add .pick select { padding-inline: 18px 34px; background-position-x: right 13px; font-size: 1.0625rem; }
 .add .pick label { left: 18px; }
 .add .tally { margin: 12px 0 0; }
 /* Beside the yards on a laptop the bar gets tight, so it goes two by two like on a phone. */
 .add { container: add / inline-size; }
-@container add (max-width: 780px) {
+@container add (max-width: 715px) {
   .add .picker { grid-template-columns: 1fr 1fr; }
   .add .picker > .btn { grid-column: 1 / -1; min-height: 60px; }
   .add .pick:nth-of-type(3)::before { display: none; }
@@ -249,7 +249,7 @@
   .results-chips li:not(.clear) { display: none; }
   .phone-only { display: list-item; }
   .results-chips ul { grid-area: clear; }
-  .results-chips .btn.plain { min-height: 36px; margin-block: -2px -8px; padding: 0 12px 0 0; background: none; text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+  .results-chips .btn.plain { min-height: 44px; margin-block: -6px -12px; padding: 0 12px 0 0; background: none; text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
   .results-chips form { grid-area: watch; margin-top: 14px; }
   .results-chips form .btn { width: 100%; min-height: 48px; padding-block: 8px; line-height: 1.25; }
   .results-tools { grid-area: tools; min-width: 0; margin: 0; justify-content: flex-end; }
