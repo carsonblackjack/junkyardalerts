@@ -140,6 +140,17 @@
     }
     [model, from, to].forEach(function (field) { field.addEventListener('change', update); });
     form.yardCount = update;
+    // Set the make and model in one go, for scripts that know the car.
+    form.pickCar = function (car) {
+      make.value = car.make;
+      from.value = to.value = '';
+      return countsFor(car.make).then(function (models) {
+        if (make.value !== car.make) return;
+        fillModels(models || {});
+        model.value = car.model;
+        return update();
+      });
+    };
   }
 
   // "49 Subaru Outbacks (2003–2007) in the yards right now."

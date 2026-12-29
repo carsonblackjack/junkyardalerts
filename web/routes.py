@@ -44,6 +44,7 @@ from database.database import (
     get_share_links,
     get_recent_vehicles,
     get_recent_vehicles_for_yard,
+    get_sample_vehicles,
     get_user_by_email,
     get_user_by_id,
     get_top_searches,
@@ -245,7 +246,7 @@ LANDING_EXTRA_YARDS = {"Trusty Pick-A-Part": ("Caldwell (Trusty)", "caldwell-2")
 
 
 def get_landing_yards():
-    """[{key, city, count, checked, recent: [{name, row, found}, ...]}, ...]
+    """[{key, city, count, checked, recent: [{name, make, model, row, found}, ...]}, ...]
     for the home page's map."""
     sync_times = get_yard_sync_times()
     yards = []
@@ -258,7 +259,7 @@ def get_landing_yards():
         else:
             continue
         recent = [
-            {"name": f"{year} {presenters.car_name(make, model)}", "row": row, "found": presenters.day_found(date_found)}
+            {"name": f"{year} {presenters.car_name(make, model)}", "make": make.upper(), "model": model.upper(), "row": row, "found": presenters.day_found(date_found)}
             for year, make, model, row, date_found in get_recent_vehicles_for_yard(yard, 3)
         ]
         yards.append({"key": key, "city": city, "count": count, "checked": sync_times.get(yard), "recent": recent})
@@ -306,6 +307,18 @@ def api_counts(make):
         return models
 
     response = jsonify(cached(f"counts {make}", 300, load))
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return response
+
+
+@routes.route("/api/cars")
+def api_cars():
+    """[[year, make, model, how many like it], ...] for a random thousand of
+    the cars, so each one in the home page's picture can say what it is. Like
+    api_counts, it's public and never says which yard or row."""
+    response = jsonify(cached("cars", 300, lambda: [
+        list(car) for car in get_sample_vehicles(1000) if car[1] in ALL_MAKES
+    ]))
     response.headers["Cache-Control"] = "public, max-age=300"
     return response
 

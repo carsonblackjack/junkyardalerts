@@ -13,7 +13,8 @@
    Each element gets a `yard` object: light(count, seed), spot(index), and
    dress(look). It fires "yard:rebuilt" when it's first drawn and again when
    its width changes. It's decoration, so it stays hidden from screen readers;
-   anything it shows is also written on the page. */
+   anything it shows is also written on the page. On the home page,
+   yard-live.js makes it answer the pointer. */
 (function () {
   'use strict';
 
@@ -56,6 +57,7 @@
     body = new Path2D(); wheels = new Path2D();
     body.addPath(new Path2D(parts.slice(0, 3).join(' ')), move);
     wheels.addPath(new Path2D(parts.slice(3).join(' ')), move);
+    window.YardPicture.car = { body: body, wheels: wheels };
     return true;
   }
 
@@ -296,6 +298,8 @@
     var close = Math.min(count, Math.max(1, Math.round(count * 0.04) + 2));
     var keep = (this.w > 900 && this.el.dataset.keep || '0 1').split(' ');
     var tries = 0;
+    // The page may know that some of the cars you can see belong in the count.
+    if (this.known) this.known(this.wanted.seed).forEach(function (index) { if (list.length < count) add(index); });
     while (near.length && list.length < close && tries++ < 400) {
       var row = near[Math.floor(next() * near.length)];
       var index = row.from + Math.floor(next() * (row.to - row.from));
@@ -306,8 +310,8 @@
     this.show(list);
   };
 
-  /* Light up one car, somewhere in the middle of the picture, and say where
-     it is: {x, y} is the top of its roof. */
+  /* Light up one car, somewhere in the middle of the picture, and say which
+     one and where: {car, x, y}, with x, y at the top of its roof. */
   Yard.prototype.spot = function (turn, range) {
     range = range || [0.55, 0.9];
     var rows = [2, 3, 4, 3, 2, 4], r = Math.min(rows[turn % rows.length], this.rows.length - 1);
@@ -322,7 +326,7 @@
     this.wanted = null;
     this.show([best.i]);
     var found = this.cars[best.i];
-    return { x: found.x + row.w * 0.38, y: row.y - CAR_H * row.w / CAR_W, w: row.w };
+    return { car: best.i, x: found.x + row.w * 0.38, y: row.y - CAR_H * row.w / CAR_W };
   };
 
   Yard.prototype.dress = function (look) {
@@ -334,17 +338,20 @@
   Yard.prototype.relight = function () { if (this.wanted) this.light(this.wanted.count, this.wanted.seed); };
 
   Yard.prototype.show = function (list) {
-    var goals = {}, self = this, start = null;
+    var goals = {}, self = this, start = null, from = this.from;
+    this.from = null;
     list.forEach(function (i) { goals[i] = 1; });
     this.active = this.cars.filter(function (car, i) {
       car.goal = goals[i] ? 1 : 0;
       car.start = car.glow;
-      car.wait = car.goal ? (car.x / self.w) * 420 : 0;   // sweeps left to right
+      // It sweeps left to right, or spreads out from the car you clicked.
+      car.wait = !car.goal ? 0 : from ? Math.hypot(car.x - from.x, (self.rows[car.row].y - from.y) * 2.4) * 0.62 : (car.x / self.w) * 420;
       return car.goal || car.glow;
     });
     // With only a few cars changing, redraw just the spots they're in.
     var boxes = this.active.length < 15 ? this.active.map(this.box, this) : null;
     cancelAnimationFrame(this.frame);
+    if (this.live && (this.live.running || !boxes)) this.live.wake();
     if (this.still || document.hidden) {
       this.active.forEach(function (car) { car.glow = car.goal; });
       this.draw(boxes);

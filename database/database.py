@@ -1584,6 +1584,25 @@ def get_model_year_counts(make):
     return counts
 
 
+def get_sample_vehicles(limit):
+    """Return a random handful of what's in the yards:
+    [(year, make, model, how many of that make and model there are), ...]."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        SELECT year, UPPER(make), UPPER(model),
+               COUNT(*) OVER (PARTITION BY UPPER(make), UPPER(model))
+        FROM vehicles WHERE year <> '' AND model <> ''
+        ORDER BY RANDOM() LIMIT ?
+    """), (limit,))
+    vehicles = cursor.fetchall()
+
+    conn.close()
+
+    return vehicles
+
+
 def toggle_spotted(user_id, vehicle_id, spotted_at):
     """Mark a vehicle as spotted if it wasn't, or un-mark it if it was.
     Returns the new state (True if now spotted, False if now cleared)."""

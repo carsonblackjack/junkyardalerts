@@ -1,49 +1,86 @@
-/* Home page: the yard picture answers the car picker, the map answers the
-   list of yards. */
+/* Home page: the yard pictures answer the pointer and the car picker. The map
+   of yards is in yards-map.js. */
 (function () {
   'use strict';
   var yards = JSON.parse(document.getElementById('yards-data').textContent);
 
-  /* ---- Hero ---- */
-  var hero = document.getElementById('hero-yard');
-  var picture = hero.yard, sign = document.getElementById('sign'), pause = document.getElementById('hero-pause');
-  var form = document.querySelector('.picker');
-  var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var form = document.querySelector('.picker'), still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var makes = {};
+  [].forEach.call(form.elements.make.options, function (option) { makes[option.value] = option.text; });
+
+  /* ---- What each car in the pictures is ----
+     A thousand real cars from the yards, for the ones big enough to point at.
+     Which yard and row they're in stays behind sign-up. */
+  var sample = [], asked = null;
+  function learn() {
+    if (!asked) asked = fetch('/api/cars').then(function (response) { return response.json(); }).then(function (cars) { sample = cars; }).catch(function () { asked = null; });
+    return asked;
+  }
+  function nameOf(year, make, model) { return year + ' ' + (makes[make] || make) + ' ' + window.YW.modelName(model); }
+
+  /* ---- The two yards ---- */
+  var hero = document.getElementById('hero-yard'), picture = hero.yard, pause = document.getElementById('hero-pause');
+  var finds = [], turn = 0, timer = null, paused = false, picked = false, onScreen = true, pointing = false;
+  var visited = {}, matches = {}, clicked = null;   // cars in the picture we've named: {title, line, row, make, model}
 
   // With no car picked, the sign visits real finds, one yard after another.
-  var finds = [];
   for (var i = 0; i < 3; i++) {
     yards.forEach(function (yard) {
-      if (yard.recent[i]) finds.push({ car: yard.recent[i], city: yard.city });
+      var car = yard.recent[i];
+      if (car) finds.push({ row: car.row, title: car.name, make: car.make, model: car.model, line: yard.city + ', found ' + car.found.replace(/^[TY]/, function (letter) { return letter.toLowerCase(); }) });
     });
   }
-  var turn = 0, timer = null, paused = false, picked = false, onScreen = true;
+
+  function sampled(index, touch) {
+    var car = sample[index], verb = touch ? 'Tap again' : 'Click';
+    return car && {
+      title: nameOf(car[0], car[1], car[2]), make: car[1], model: car[2],
+      line: car[3] === 1 ? 'The only one. ' + verb + ' to watch for more.' : 'One of ' + car[3] + '. ' + verb + ' to see them all.'
+    };
+  }
+
+  function about(index, touch) { return matches[index] || visited[index] || sampled(index, touch); }
+
+  // Makes a yard answer the pointer. `go` is what clicking a car does.
+  function liven(el, area, sign, know, go) {
+    if (!el.yard || !window.YardLive) return null;
+    var live = window.YardLive(el.yard, area, sign), leaving;
+    function tell(event) {
+      var words = event.detail.car >= 0 && know(event.detail.car, event.detail.touch);
+      clearTimeout(leaving);
+      if (words) { sign.say(words); sign.show(); } else leaving = setTimeout(function () { sign.hide(); }, 120);
+    }
+    el.addEventListener('yard:point', function (event) {
+      tell(event);
+      if (event.detail.car >= 0 && !sample.length) learn().then(function () { if (live.at === event.detail.car) tell(event); });
+    });
+    el.addEventListener('yard:press', function (event) {
+      var car = know(event.detail.car, event.detail.touch);
+      if (!car) return;
+      live.press(event.detail.car);
+      go(car, event.detail.car);
+    });
+    area.addEventListener('pointerenter', learn, { once: true });
+    return live;
+  }
 
   function showFind() {
-    if (!picture || !finds.length || picked) return;
-    var find = finds[turn % finds.length];
-    var narrow = picture.w < 700;
-    var at = picture.spot(turn, narrow ? [0.12, 0.6] : [0.5, 0.88]);
+    if (!finds.length || picked || pointing) return;
+    var find = finds[turn % finds.length], at = picture.spot(turn, picture.w < 700 ? [0.12, 0.6] : [0.5, 0.88]);
     if (!at) return;
-    sign.hidden = true;
-    sign.querySelector('.plate i').textContent = find.car.row;
-    sign.querySelector('.sign-text b').textContent = find.car.name;
-    sign.querySelector('.sign-text span').textContent = find.city + ', found ' + find.car.found.replace(/^[TY]/, function (letter) { return letter.toLowerCase(); });
-    sign.hidden = false;
-    // The sign slides over to stay on the page. Its pole stays on the car.
-    var left = Math.max(12, Math.min(at.x - 34, picture.w - sign.offsetWidth - 12));
-    sign.style.setProperty('--x', left + 'px');
-    sign.style.setProperty('--y', at.y + 'px');
-    sign.style.setProperty('--pole', at.x - left - 1 + 'px');
+    visited[at.car] = find;
+    sign.say(find);
+    sign.put(at.x, at.y);
     turn++;
   }
   function run() {
     clearTimeout(timer);
-    if (still || paused || picked || !onScreen || document.hidden) return;
+    if (still || paused || picked || pointing || !onScreen || document.hidden) return;
     timer = setTimeout(function () { showFind(); run(); }, 4600);
   }
 
   if (picture) {
+    var sign = new window.YardSign(document.getElementById('sign'), picture, [form, document.getElementById('tally')]);
     showFind();
     run();
     if (!still && finds.length > 1) {
@@ -57,21 +94,85 @@
       });
     }
     document.addEventListener('visibilitychange', run);
-    hero.addEventListener('yard:rebuilt', function () { if (!picked) { turn = Math.max(0, turn - 1); showFind(); } });
+    hero.addEventListener('yard:rebuilt', function () {
+      visited = {}; matches = {};
+      if (picked) nameMatches(); else { turn = Math.max(0, turn - 1); showFind(); }
+    });
     if ('IntersectionObserver' in window) {
       new IntersectionObserver(function (entries) { onScreen = entries[0].isIntersecting; run(); }).observe(hero);
     }
+
+    liven(hero, document.querySelector('.hero'), sign, about, function (car, index) {
+      if (matches[index]) { form.submit(); return; }
+      var at = picture.cars[index];
+      picture.from = { x: at.x, y: picture.rows[at.row].y, car: index };
+      clicked = { car: index, title: car.title };
+      form.pickCar(car);
+    });
+    // The tour waits while someone's pointing, and picks up once they've left.
+    hero.addEventListener('yard:point', function (event) {
+      var on = event.detail.car >= 0;
+      if (on && !pointing && !picked) picture.show([]);
+      pointing = on;
+      clearTimeout(timer);
+      if (!on && !picked) timer = setTimeout(function () { showFind(); run(); }, 1500);
+    });
+
+    // Cars we can name that fit what's picked have to be among the lit ones.
+    picture.known = function (key) {
+      var want = key.split('|'), first = picture.from ? [picture.from.car] : [];
+      return first.concat(want.length < 4 ? [] : sample.map(function (car, index) { return fits(car, want) ? index : -1; }).filter(function (index) { return index >= 0 && index !== first[0]; }));
+    };
   }
+  function fits(car, want) { return car[1] === want[0] && (!want[1] || car[2] === want[1]) && car[0] >= want[2] && car[0] <= want[3]; }
 
   // Once a car is picked, the picture shows every one of them instead.
   form.addEventListener('car:count', function (event) {
-    var was = picked;
-    picked = event.detail.total !== null;
+    var was = picked, car = event.detail;
+    picked = car.total !== null;
+    wanted = car.total ? car.key.split('|') : null;
     clearTimeout(timer);
-    sign.hidden = picked;
     pause.hidden = picked || still;
+    matches = {};
+    if (!picture) return;
+    if (!pointing) sign.hide();
     if (was && !picked) { showFind(); run(); }
+    nameMatches();
   });
+
+  // Each car that's lit goes by the name of a real match.
+  var wanted = null;   // [make, model, from, to]
+  function nameMatches() {
+    var want = wanted;
+    if (want) window.YW.countsFor(want[0]).then(function (models) {
+      if (want !== wanted) return;   // they've picked something else since
+      var names = [];
+      Object.keys(models || {}).forEach(function (model) {
+        Object.keys(models[model]).forEach(function (year) {
+          if (fits([year, want[0], model], want)) for (var n = models[model][year]; n > 0; n--) names.push(nameOf(year, want[0], model));
+        });
+      });
+      picture.cars.forEach(function (one, index) {
+        if (!one.goal) return;
+        var title = clicked && clicked.car === index ? clicked.title : sample[index] && fits(sample[index], want) ? nameOf.apply(null, sample[index]) : names[index * 7919 % names.length];
+        matches[index] = { title: title, line: 'Sign up free to see its row.' };
+      });
+      clicked = null;
+      if (picture.live && picture.live.at >= 0) picture.live.tell('yard:point');
+    });
+  }
+
+  // The orange yard at the bottom: a click up there takes you back to the top.
+  var close = document.getElementById('close-yard');
+  if (close.yard) {
+    var closeSign = new window.YardSign(document.getElementById('close-sign'), close.yard, [document.getElementById('join'), document.querySelector('.close-alt a')]);
+    liven(close, close.parentNode, closeSign, sampled, function (car) {
+      setTimeout(function () {
+        window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+        form.pickCar(car);
+      }, still ? 0 : 450);
+    });
+  }
 
   // The wall of makes sets the picker.
   document.querySelectorAll('[data-pick-make]').forEach(function (button) {
@@ -83,59 +184,6 @@
       form.elements.model.focus({ preventScroll: true });
     });
   });
-
-  /* ---- Map ---- */
-  // Where each yard sits on the 400 x 414 map.
-  var PINS = { 'boise': [127, 139], 'garden-city': [112, 132], 'nampa': [81.5, 150], 'caldwell': [66.8, 129.9], 'caldwell-2': [77, 119], 'twin-falls': [329.9, 312.5] };
-  var map = document.getElementById('yards-map');
-  var rows = {}, pins = {}, label = document.createElement('div');
-  label.className = 'pin-label';
-  label.setAttribute('aria-hidden', 'true');
-  document.querySelectorAll('[data-yard-key]').forEach(function (row) {
-    var key = row.dataset.yardKey, spot = PINS[key];
-    rows[key] = row;
-    if (!spot) return;
-    var pin = document.createElement('span');
-    pin.className = 'pin';
-    pin.style.left = spot[0] / 4 + '%';
-    pin.style.top = spot[1] / 4.14 + '%';
-    map.appendChild(pin);
-    pins[key] = pin;
-    row.addEventListener('toggle', function () { if (row.open) mark(key); });
-    row.querySelector('summary').addEventListener('mouseenter', function () { mark(key); });
-  });
-  map.appendChild(label);
-
-  function mark(key) {
-    if (!pins[key]) return;
-    Object.keys(pins).forEach(function (other) { pins[other].classList.toggle('on', other === key); });
-    var yard = yards.filter(function (item) { return item.key === key; })[0];
-    label.textContent = yard.city + ', ' + yard.count.toLocaleString('en-US');
-    label.style.left = pins[key].style.left;
-    label.style.top = pins[key].style.top;
-    label.classList.toggle('flip', PINS[key][0] > 200);
-  }
-  function open(key) {
-    Object.keys(rows).forEach(function (other) { rows[other].open = other === key; });
-    mark(key);
-  }
-  // The Treasure Valley pins sit close together, so the nearest one wins.
-  function nearest(event) {
-    var box = map.getBoundingClientRect(), best = null;
-    var x = (event.clientX - box.left) / box.width * 400, y = (event.clientY - box.top) / box.height * 414;
-    Object.keys(pins).forEach(function (key) {
-      var gap = Math.hypot(PINS[key][0] - x, PINS[key][1] - y);
-      if (!best || gap < best.gap) best = { key: key, gap: gap };
-    });
-    return best && best.gap < 60 ? best.key : null;
-  }
-  var last = null;
-  map.addEventListener('mousemove', function (event) {
-    var key = nearest(event);
-    if (key && key !== last) { last = key; open(key); }
-  });
-  map.addEventListener('click', function (event) { var key = nearest(event); if (key) { last = key; open(key); } });
-  Object.keys(rows).forEach(function (key) { if (rows[key].open) mark(key); });
 
   /* ---- Email ---- */
   // Hand the email to the sign-up page without putting it in the URL.

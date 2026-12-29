@@ -1,5 +1,6 @@
 {% extends "layout_public.html" %}
 {% from "_macros.html" import icon, plate, picker_fields %}
+{% macro sign(id) %}<div class="sign" id="{{ id }}"><span class="plate on"><small>Row</small><i></i></span><span class="sign-text"><b></b><span></span></span><i class="sign-pole"></i></div>{% endmacro %}
 {% set yards_word = yard_count|number_word %}
 {% block title %}YardWatch | Idaho junkyard inventory, watched for you{% endblock %}
 {% block description %}YardWatch checks {{ yards_word }} Idaho junkyards four times a day and emails you the yard and row when the car you’re after shows up. Free while we’re in beta.{% endblock %}
@@ -26,7 +27,7 @@
 
   <div class="hero-yard" aria-hidden="true">
     <div class="yard" id="hero-yard" data-yard data-total="{{ total_vehicles }}" data-lit="1"></div>
-    <div class="sign" id="sign" hidden><span class="plate on"><small>Row</small><i></i></span><span class="sign-text"><b></b><span></span></span></div>
+    {{ sign("sign") }}
   </div>
   <button class="icon-btn hero-pause" id="hero-pause" type="button" aria-label="Pause the picture" hidden>{{ icon("pause") }}</button>
 </section>
@@ -73,6 +74,7 @@
   <div class="wrap">
     <div class="yards-map" id="yards-map">
       <img src="{{ url_for('static', filename='site/idaho-south.svg') }}" alt="Map of southern Idaho with a marker for each yard: five in the Treasure Valley and one in Twin Falls" width="400" height="414" loading="lazy">
+      <div aria-hidden="true">{{ sign("map-sign") }}</div>
     </div>
     <div class="yards-list">
       <h2>{{ yards_word }} yards.<br>One place to look.</h2>
@@ -80,11 +82,11 @@
       {% for yard in yards|sort(attribute="count", reverse=true) %}
       <details class="yard-row" name="yard" data-yard-key="{{ yard.key }}"{{ " open" if loop.first }}>
         <summary><b>{{ yard.city }}</b><span class="yard-count">{{ yard.count|commas }}<i> vehicles</i></span>{{ icon("down") }}</summary>
-        <ul>
+        <div class="yard-cars"><ul>
           {% for car in yard.recent %}
           <li>{{ plate(car.row) }}<span><b>{{ car.name }}</b><span>Found {{ car.found|lower if car.found in ("Today", "Yesterday") else car.found }}</span></span></li>
           {% endfor %}
-        </ul>
+        </ul></div>
       </details>
       {% endfor %}
     </div>
@@ -115,12 +117,17 @@
     </form>
     <p class="close-alt"><a href="{{ url_for('routes.waitlist') }}">Not ready for an account? Get emailed when your car shows up</a></p>
   </div>
-  <div class="yard" data-yard data-look="orange" data-total="{{ total_vehicles }}" data-lit="1" data-seed="yours" data-horizon="0.16" aria-hidden="true"></div>
+  <div class="close-yard" aria-hidden="true">
+    <div class="yard" id="close-yard" data-yard data-look="orange" data-total="{{ total_vehicles }}" data-lit="1" data-seed="yours" data-horizon="0.16"></div>
+    {{ sign("close-sign") }}
+  </div>
 </section>
 {% endblock %}
 
 {% block scripts %}
 <script id="yards-data" type="application/json">{{ yards|tojson }}</script>
 <script src="{{ asset('site/yard.js') }}" defer></script>
+<script src="{{ asset('site/yard-live.js') }}" defer></script>
 <script src="{{ asset('site/landing.js') }}" defer></script>
+<script src="{{ asset('site/yards-map.js') }}" defer></script>
 {% endblock %}
