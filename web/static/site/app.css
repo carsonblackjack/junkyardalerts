@@ -79,6 +79,14 @@
 .add .pick select { padding-inline: 18px 34px; background-position-x: right 13px; }
 .add .pick label { left: 18px; }
 .add .tally { margin: 12px 0 0; }
+/* Beside the yards on a laptop the bar gets tight, so it goes two by two like on a phone. */
+.add { container: add / inline-size; }
+@container add (max-width: 780px) {
+  .add .picker { grid-template-columns: 1fr 1fr; }
+  .add .picker > .btn { grid-column: 1 / -1; min-height: 60px; }
+  .add .pick:nth-of-type(3)::before { display: none; }
+  .add .pick:nth-of-type(n+3)::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--rule); }
+}
 .note { margin-bottom: 16px; }
 .watch-list { margin-top: 28px; }
 .watch { padding: 24px 0 22px; border-top: 1px solid var(--line-2); }
@@ -126,7 +134,12 @@
 .compact .find:first-child { border-top: 0; }
 .compact .find-car { font-size: 1rem; }
 .compact .find-yard, .compact .find-day { font-size: .9375rem; }
-.compact .company { display: none; }
+.brief, .compact .full { display: none; }
+.compact .brief { display: inline; }
+@media (max-width: 860px) {
+  .find .full { display: none; }
+  .find .brief { display: inline; }
+}
 
 /* ---- First visit ---- */
 .start .picker { max-width: 1020px; }
@@ -227,7 +240,7 @@
   .filter-more { display: flex; gap: 8px; }
   .filter-more > * { flex: 1; }
   .filter-more .chip span { flex: 1; justify-content: center; }
-  .filter-more .fold-button { min-height: 44px; font-size: 1rem; }
+  .filter-more .fold-button { min-height: 44px; font-size: 1rem; white-space: nowrap; }
   .explore .picker { grid-template-columns: 1fr 1fr; }
   .results-head { display: grid; grid-template: "count tools" auto "clear tools" auto "watch watch" auto / auto minmax(0, 1fr); gap: 0 12px; align-items: center; margin-top: 20px; }
   .results-count { grid-area: count; }
@@ -250,9 +263,14 @@
   .explore .find-yard, .explore .find-day { align-self: start; font-size: .9375rem; }
   .explore .find-yard { margin-right: -4px; }
   .explore .find-day { color: var(--text-3); }
-  .explore .company { display: none; }
   .spot { flex-direction: column; gap: 4px; justify-content: center; font-size: .75rem; min-width: 56px; min-height: 58px; padding: 0; }
   .spot input[type="checkbox"] { width: 28px; height: 28px; }
+}
+@media (max-width: 440px) {
+  .results-count { display: grid; line-height: 1.25; }
+}
+@media (max-width: 350px) {
+  .filter-more .icon { display: none; }
 }
 
 /* ---- Settings ---- */

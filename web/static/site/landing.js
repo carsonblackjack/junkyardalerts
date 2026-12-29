@@ -112,6 +112,7 @@
     label.textContent = yard.city + ', ' + yard.count.toLocaleString('en-US');
     label.style.left = pins[key].style.left;
     label.style.top = pins[key].style.top;
+    label.classList.toggle('flip', PINS[key][0] > 200);
   }
   function open(key) {
     Object.keys(rows).forEach(function (other) { rows[other].open = other === key; });

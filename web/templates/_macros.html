@@ -19,7 +19,7 @@
 <li class="find{{ ' seen' if spot and car.spotted }}">
   {{ plate(car.row, car.mine) }}
   <b class="find-car">{{ car.year }} {{ car.name }}</b>
-  <span class="find-yard">{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span>
+  <span class="find-yard"><span class="full">{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span><span class="brief">{{ car.yard|yard_short }}</span></span>
   <time class="find-day" datetime="{{ car.date }}" title="{{ car.date|us_date }}">{{ car.date|day_found }}</time>
   {% if spot %}
   <label class="spot"><input type="checkbox" data-spotted="{{ car.id }}"{{ " checked" if car.spotted }}><span>Spotted<i class="sr"> the {{ car.year }} {{ car.name }} in row {{ car.row }}</i></span></label>

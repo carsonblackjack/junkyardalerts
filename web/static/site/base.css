@@ -223,7 +223,8 @@ input[type="checkbox"]:checked {
   .table td:first-child { font-size: 1.0625rem; margin-bottom: 4px; }
   .table .n, .table .do { text-align: left; }
   .table .n + :not(.n) { padding-left: 0; }
-  .table td[data-label]::before { content: attr(data-label); display: inline-block; min-width: 108px; margin-right: 12px; color: var(--text-3); }
+  .table td[data-label] { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 12px; }
+  .table td[data-label]::before { content: attr(data-label); color: var(--text-3); }
   .table td[data-label=""]::before { content: none; }
   .table .wide-only { display: none !important; }
   /* A tight table: a name, one line of details, and what you can do about it. */
@@ -231,7 +232,7 @@ input[type="checkbox"]:checked {
   .table.tight tr:has(.two), .table.tight tr:not(:has(.do)) { padding-right: 0; }
   .table.tight td { display: inline-block; margin-right: 14px; font-size: .9375rem; }
   .table.tight td:first-child { display: block; margin: 0 0 2px; font-size: 1.0625rem; }
-  .table.tight td[data-label]::before { min-width: 0; margin-right: 5px; }
+  .table.tight td[data-label]::before { margin-right: 5px; }
   .table.tight .do { position: absolute; right: -12px; top: 50%; margin: -22px 0 0; }
   .table.tight .do.two { position: static; display: block; margin: 2px 0 0 -12px; }
 }
@@ -265,6 +266,8 @@ input[type="checkbox"]:checked {
 .top nav { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 32px); }
 .top nav a:not(.btn) { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-2); font-weight: 550; text-decoration: none; white-space: nowrap; }
 .top nav a:not(.btn):hover { color: var(--text); }
+.top .btn { white-space: nowrap; }
+@media (max-width: 400px) { .roomy { display: none; } }
 .foot.slim { padding: 18px 0 22px; }
 .foot.slim .wrap { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 28px; }
 .foot.slim p { margin: 0; }
@@ -329,7 +332,6 @@ details.more[open] summary { margin-bottom: 4px; }
 
 /* ---- Reading pages: terms, EULA, privacy ---- */
 .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: clamp(28px, 6vw, 72px) 96px; }
-.doc header h1 { max-width: 12ch; }
 .doc header .stamp { margin-top: 18px; color: var(--text-3); }
 .doc nav { display: none; }
 .doc article { max-width: 68ch; font-size: 1.0625rem; line-height: 1.65; color: var(--text-2); }

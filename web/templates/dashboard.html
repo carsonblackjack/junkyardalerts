@@ -56,10 +56,11 @@
   {% if search_results %}
   <ul class="finds">{% for car in search_results %}{{ find_row(car) }}{% endfor %}</ul>
   {% else %}
-  <section class="block">
+  <section class="block start">
     <h2>Want us to watch for one?</h2>
     {{ add_watch() }}
     <p class="tally" id="tally" role="status">We'll email you the yard and row when it shows up.</p>
+    <div class="yard" id="start-yard" data-yard data-total="{{ total_vehicles }}" data-lit="0" aria-hidden="true"></div>
   </section>
   {% endif %}
 
