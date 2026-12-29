@@ -9,12 +9,28 @@
   [].forEach.call(form.elements.make.options, function (option) { makes[option.value] = option.text; });
 
   /* ---- What each car in the pictures is ----
-     A thousand real cars from the yards, for the ones big enough to point at.
-     Which yard and row they're in stays behind sign-up. */
-  var sample = [], asked = null;
+     A thousand real cars from the yards, to name the ones you point at. Each
+     name goes to a car of the right shape. Which yard and row it's in stays
+     behind sign-up. */
+  var piles = null, asked = null;   // {pickup: [[year, make, model, how many like it, shape], ...]}
   function learn() {
-    if (!asked) asked = fetch('/api/cars').then(function (response) { return response.json(); }).then(function (cars) { sample = cars; }).catch(function () { asked = null; });
+    if (!asked) asked = fetch('/api/cars').then(function (response) { return response.json(); }).then(function (cars) {
+      piles = {};
+      cars.forEach(function (car) { (piles[car[4]] = piles[car[4]] || []).push(car); });
+    }).catch(function () { asked = null; });
     return asked;
+  }
+  // The car dealt to one in the picture. It keeps it from then on.
+  function carAt(yard, index) {
+    var shape = yard.cars[index].kind, car = yard.named[index], pile = piles && piles[shape] || [];
+    if (car && car[4] === shape) return car;
+    for (var i = 0; i < pile.length; i++) {
+      car = pile.shift();
+      pile.push(car);
+      // Every car that fits what's picked is lit, so one that isn't can't be called that.
+      if (yard !== picture || !wanted || !fits(car, wanted)) return (yard.named[index] = car);
+    }
+    return null;
   }
   function nameOf(year, make, model) { return year + ' ' + (makes[make] || make) + ' ' + window.YW.modelName(model); }
 
@@ -22,40 +38,44 @@
   var hero = document.getElementById('hero-yard'), picture = hero.yard, pause = document.getElementById('hero-pause');
   var finds = [], turn = 0, timer = null, paused = false, picked = false, onScreen = true, pointing = false;
   var visited = {}, matches = {}, clicked = null;   // cars in the picture we've named: {title, line, row, make, model}
+  var wanted = null;   // what's picked: [make, model, from, to]
 
   // With no car picked, the sign visits real finds, one yard after another.
   for (var i = 0; i < 3; i++) {
     yards.forEach(function (yard) {
       var car = yard.recent[i];
-      if (car) finds.push({ row: car.row, title: car.name, make: car.make, model: car.model, line: yard.city + ', found ' + car.found.replace(/^[TY]/, function (letter) { return letter.toLowerCase(); }) });
+      if (car) finds.push({ row: car.row, title: car.name, make: car.make, model: car.model, shape: car.shape, line: yard.city + ', found ' + car.found.replace(/^[TY]/, function (letter) { return letter.toLowerCase(); }) });
     });
   }
 
-  function sampled(index, touch) {
-    var car = sample[index], verb = touch ? 'Tap again' : 'Click';
+  function sampled(yard, index, touch) {
+    var car = carAt(yard, index), verb = touch ? 'Tap again' : 'Click';
     return car && {
       title: nameOf(car[0], car[1], car[2]), make: car[1], model: car[2],
       line: car[3] === 1 ? 'The only one. ' + verb + ' to watch for more.' : 'One of ' + car[3] + '. ' + verb + ' to see them all.'
     };
   }
 
-  function about(index, touch) { return matches[index] || visited[index] || sampled(index, touch); }
+  function about(yard, index, touch) { return matches[index] || toured(index) || sampled(yard, index, touch); }
+  function toured(index) { var find = visited[index]; return find && find.shape === picture.cars[index].kind && find; }
 
   // Makes a yard answer the pointer. `go` is what clicking a car does.
   function liven(el, area, sign, know, go) {
     if (!el.yard || !window.YardLive) return null;
     var live = window.YardLive(el.yard, area, sign), leaving;
+    el.yard.named = {};
+    el.addEventListener('yard:rebuilt', function () { el.yard.named = {}; });
     function tell(event) {
-      var words = event.detail.car >= 0 && know(event.detail.car, event.detail.touch);
+      var words = event.detail.car >= 0 && know(el.yard, event.detail.car, event.detail.touch);
       clearTimeout(leaving);
       if (words) { sign.say(words); sign.show(); } else leaving = setTimeout(function () { sign.hide(); }, 120);
     }
     el.addEventListener('yard:point', function (event) {
       tell(event);
-      if (event.detail.car >= 0 && !sample.length) learn().then(function () { if (live.at === event.detail.car) tell(event); });
+      if (event.detail.car >= 0 && !piles) learn().then(function () { if (live.at === event.detail.car) tell(event); });
     });
     el.addEventListener('yard:press', function (event) {
-      var car = know(event.detail.car, event.detail.touch);
+      var car = know(el.yard, event.detail.car, event.detail.touch);
       if (!car) return;
       live.press(event.detail.car);
       go(car, event.detail.car);
@@ -66,7 +86,7 @@
 
   function showFind() {
     if (!finds.length || picked || pointing) return;
-    var find = finds[turn % finds.length], at = picture.spot(turn, picture.w < 700 ? [0.12, 0.6] : [0.5, 0.88]);
+    var find = finds[turn % finds.length], at = picture.spot(turn, picture.w < 700 ? [0.12, 0.6] : [0.5, 0.88], find.shape);
     if (!at) return;
     visited[at.car] = find;
     sign.say(find);
@@ -118,11 +138,17 @@
       if (!on && !picked) timer = setTimeout(function () { showFind(); run(); }, 1500);
     });
 
-    // Cars we can name that fit what's picked have to be among the lit ones.
+    // A car you've seen the name of has to light up if it fits what's picked.
     picture.known = function (key) {
-      var want = key.split('|'), first = picture.from ? [picture.from.car] : [];
-      return first.concat(want.length < 4 ? [] : sample.map(function (car, index) { return fits(car, want) ? index : -1; }).filter(function (index) { return index >= 0 && index !== first[0]; }));
+      var want = key.split('|'), list = picture.from ? [picture.from.car] : [];
+      if (want.length === 4) picture.cars.forEach(function (car, index) { if (seen(index, want)) list.push(index); });
+      return list;
     };
+  }
+  // The name you've already seen on a car, if it's one of those picked.
+  function seen(index, want) {
+    var find = toured(index), car = find ? [find.title.slice(0, 4), find.make, find.model] : picture.named[index];
+    return car && fits(car, want) ? nameOf(car[0], car[1], car[2]) : '';
   }
   function fits(car, want) { return car[1] === want[0] && (!want[1] || car[2] === want[1]) && car[0] >= want[2] && car[0] <= want[3]; }
 
@@ -141,20 +167,20 @@
   });
 
   // Each car that's lit goes by the name of a real match.
-  var wanted = null;   // [make, model, from, to]
   function nameMatches() {
     var want = wanted;
     if (want) window.YW.countsFor(want[0]).then(function (models) {
       if (want !== wanted) return;   // they've picked something else since
-      var names = [];
+      var names = {};   // by shape
       Object.keys(models || {}).forEach(function (model) {
-        Object.keys(models[model]).forEach(function (year) {
-          if (fits([year, want[0], model], want)) for (var n = models[model][year]; n > 0; n--) names.push(nameOf(year, want[0], model));
+        var shape = models[model].shape, years = models[model].years, some = names[shape] = names[shape] || [];
+        Object.keys(years).forEach(function (year) {
+          if (fits([year, want[0], model], want)) for (var n = years[year]; n > 0; n--) some.push(nameOf(year, want[0], model));
         });
       });
       picture.cars.forEach(function (one, index) {
         if (!one.goal) return;
-        var title = clicked && clicked.car === index ? clicked.title : sample[index] && fits(sample[index], want) ? nameOf.apply(null, sample[index]) : names[index * 7919 % names.length];
+        var some = names[one.kind] || [], title = clicked && clicked.car === index ? clicked.title : seen(index, want) || some[index * 7919 % some.length];
         matches[index] = { title: title, line: 'Sign up free to see its row.' };
       });
       clicked = null;

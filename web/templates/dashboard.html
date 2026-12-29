@@ -60,7 +60,7 @@
     <h2>Want us to watch for one?</h2>
     {{ add_watch() }}
     <p class="tally" id="tally" role="status">We’ll email you the yard and row when it shows up.</p>
-    <div class="yard" id="start-yard" data-yard data-total="{{ total_vehicles }}" data-lit="0" aria-hidden="true"></div>
+    <div class="yard" id="start-yard" data-yard data-cars="{{ yard_cars() }}" data-lit="0" aria-hidden="true"></div>
   </section>
   {% endif %}
 
@@ -69,7 +69,7 @@
   <section class="start">
     {{ add_watch() }}
     <p class="tally" id="tally" role="status"><b>{{ total_vehicles|commas }}</b> vehicles in the yards right now.</p>
-    <div class="yard" id="start-yard" data-yard data-total="{{ total_vehicles }}" data-lit="0" aria-hidden="true"></div>
+    <div class="yard" id="start-yard" data-yard data-cars="{{ yard_cars() }}" data-lit="0" aria-hidden="true"></div>
   </section>
 
   {% elif new_matches %}
@@ -149,7 +149,7 @@
       <section aria-labelledby="yards-title">
         <h2 id="yards-title">{{ "Where yours are" if matches else "The yards" }}</h2>
         {% if matches %}
-        <div class="yard side-yard" data-yard data-total="{{ total_vehicles }}" data-lit="{{ matches|length }}" data-seed="mine" data-horizon="0.2" aria-hidden="true"></div>
+        <div class="yard side-yard" data-yard data-cars="{{ yard_cars() }}" data-lit="{{ match_shapes }}" data-seed="mine" data-horizon="0.2" aria-hidden="true"></div>
         {% endif %}
         <ul class="yard-list">
           {% for yard in yards|sort(attribute="mine", reverse=true) %}

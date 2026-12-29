@@ -126,11 +126,11 @@
     pen.fillStyle = '#FF6B1A';
     pen.beginPath(); pen.moveTo(x - half, y - half); pen.lineTo(x + half - cut, y - half); pen.lineTo(x + half, y - half + cut); pen.lineTo(x + half, y + half); pen.lineTo(x - half, y + half); pen.closePath(); pen.fill();
     // Up close, a plate has a car on it.
-    var car = window.YardPicture && window.YardPicture.car, show = smooth(20, 28, size);
+    var car = window.YardCars && window.YardCars.crossover, show = smooth(20, 28, size);
     if (car && show) {
       pen.save(); pen.globalAlpha = show; pen.fillStyle = '#0D0E0E';
       pen.translate(x - size * 0.37, y + half - size * 0.51); pen.scale(size * 0.74 / 316.6, size * 0.74 / 316.6);
-      pen.fill(car.body, 'evenodd'); pen.fill(car.wheels); pen.restore();
+      pen.fill(car.body); pen.fill(car.tires); pen.fillStyle = '#FF6B1A'; pen.fill(car.panes); pen.restore();
     }
   }
 

@@ -18,6 +18,7 @@ os.environ.update(
     SENDGRID_API_KEY="test", ALERT_EMAIL_FROM="alerts@example.com", ALERT_EMAIL_TO="owner@example.com",
 )
 
+import car_shapes
 import database.database as db
 import weekly_digest
 from notifications.emails import MOST_LIT, render_outreach_html
@@ -283,6 +284,43 @@ class SearchTests(SiteTest):
                 self.assertCountEqual(found, expected)
         # The year they asked for is on top, even though the 2005 is newer here.
         self.assertEqual(db.search_vehicles("2004 outback")[0][0], "2004")
+
+
+class YardPictureTests(SiteTest):
+    def test_each_car_gets_its_own_shape(self):
+        for shape, cars in {
+            "pickup": ["FORD F-150", "FORD F150", "FORD EXPLORER SPORT TRAC", "CHEVROLET C/K 1500", "RAM 1500", "MAZDA B2300", "NISSAN TRUCK"],
+            "van": ["FORD E-150", "FORD TRANSIT CONNECT", "DODGE RAM 1500 VAN", "GMC SAFARI", "NISSAN NV200"],
+            "minivan": ["CHRYSLER TOWN & COUNTRY", "DODGE GRAND CARAVAN", "MAZDA MAZDA5", "CHEVROLET LUMINA APV"],
+            "suv": ["CHEVROLET S10 BLAZER", "JEEP GRAND CHEROKEE", "TOYOTA 4RUNNER", "MERCEDES-BENZ ML320"],
+            "crossover": ["HONDA CR-V", "BMW X5", "LEXUS RX300", "INFINITI QX60"],
+            "wagon": ["SUBARU LEGACY OUTBACK", "FORD TAURUS WAGON", "VOLVO 240"],
+            "coupe": ["HONDA CIVIC DEL SOL", "NISSAN 350Z", "PONTIAC TRANS AM", "FORD ESCORT ZX2"],
+            "hatch": ["MINI COOPER S", "SCION XB", "TOYOTA PRIUS V"],
+            "fullsize": ["FORD CROWN VICTORIA", "CHRYSLER 300C", "OLDSMOBILE 88"],
+            "jeep": ["JEEP WRANGLER", "JEEP CJ-7"],
+            "beetle": ["VOLKSWAGEN NEW BEETLE"],
+            "sedan": ["HONDA CIVIC", "MAZDA MAZDA3", "MERCEDES-BENZ E350", "BMW 325I", "FORD TAURUS", "FORD SOMETHING NEW", "FORD &"],
+        }.items():
+            for name in cars:
+                with self.subTest(name):
+                    self.assertEqual(car_shapes.car_shape(*name.split(" ", 1)), shape)
+
+    def test_every_shape_has_a_drawing(self):
+        with open(os.path.join(self.app.static_folder, "site", "cars.js"), encoding="utf-8") as script:
+            drawn = set(re.findall(r"^    (\w+): \{$", script.read(), re.MULTILINE))
+        shapes = {"sedan", *car_shapes._ANY_MAKE.values()}.union(*(names.values() for names in car_shapes._ONE_MAKE.values()))
+        self.assertEqual(shapes, drawn)
+
+    def test_the_picture_has_one_car_for_every_vehicle(self):
+        db.save_vehicles(BOISE, [car("2004 SUBARU OUTBACK"), car("2004 FORD F-150", row="13"), car("2005 FORD F-150", row="14")], "2026-12-28")
+        browser = self.app.test_client()
+        self.assertIn('data-cars="pickup 2, wagon 1"', browser.get("/").text)
+        self.assertEqual(browser.get("/api/counts/FORD").json, {"F-150": {"shape": "pickup", "years": {"2004": 1, "2005": 1}}})
+        self.assertIn(["2004", "SUBARU", "OUTBACK", 1, "wagon"], browser.get("/api/cars").json)
+        # The picture on the sign-up page lights up the cars they asked about.
+        signup = browser.get("/start?make=FORD&model=F-150&year_from=2005", follow_redirects=True).text
+        self.assertTrue('data-lit="pickup 1"' in signup)
 
 
 class AccountTests(SiteTest):

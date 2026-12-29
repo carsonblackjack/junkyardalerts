@@ -19,7 +19,7 @@
     </div>
     {% block panel %}{% endblock %}
   </div>
-  {% block scene %}<div class="yard scene" data-yard data-total="{{ vehicle_total() }}" data-lit="1" data-keep="0 0.55" aria-hidden="true"></div>{% endblock %}
+  {% block scene %}<div class="yard scene" data-yard data-cars="{{ yard_cars() }}" data-lit="1" data-keep="0 0.55" aria-hidden="true"></div>{% endblock %}
 </main>
 <footer class="foot slim">
   <div class="wrap">
@@ -32,4 +32,5 @@
   </div>
 </footer>
 {% endblock %}
-{% block scripts %}<script src="{{ asset('site/yard.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset('site/cars.js') }}" defer></script>
+<script src="{{ asset('site/yard.js') }}" defer></script>{% endblock %}

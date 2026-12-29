@@ -108,16 +108,19 @@
         if (!models) { form.dispatchEvent(new CustomEvent('car:count', { detail: { total: null } })); return; }
         var low = from.value || '0000', high = to.value || '9999';
         if (low > high && from.value && to.value) { var swap = low; low = high; high = swap; }
-        var total = 0;
+        var total = 0, shapes = {};   // {pickup: 49}, for the yard picture
         Object.keys(models).forEach(function (name) {
           if (model.value && model.value !== name) return;
-          Object.keys(models[name]).forEach(function (year) {
-            if (year >= low && year <= high) total += models[name][year];
+          var shape = models[name].shape, years = models[name].years;
+          Object.keys(years).forEach(function (year) {
+            if (year < low || year > high) return;
+            total += years[year];
+            shapes[shape] = (shapes[shape] || 0) + years[year];
           });
         });
         form.dispatchEvent(new CustomEvent('car:count', {
           detail: {
-            total: picked ? total : null, make: picked ? make.options[make.selectedIndex].text : '',
+            total: picked ? total : null, shapes: shapes, make: picked ? make.options[make.selectedIndex].text : '',
             model: model.value ? model.options[model.selectedIndex].text : '',
             low: from.value && low !== '0000' ? low : '', high: to.value && high !== '9999' ? high : '',
             key: [picked, model.value, low, high].join('|')
@@ -156,7 +159,7 @@
   // "49 Subaru Outbacks (2003–2007) in the yards right now."
   function show(form, car) {
     var tally = document.getElementById(form.dataset.tally || ''), picture = document.getElementById(form.dataset.picture || '');
-    if (picture && picture.yard && car.total !== null) picture.yard.light(car.total, car.key);
+    if (picture && picture.yard && car.total !== null) picture.yard.light(car.shapes, car.key);
     if (!tally) return;
     if (!tally.dataset.opening) tally.dataset.opening = tally.innerHTML;
     tally.classList.toggle('found', car.total > 0);

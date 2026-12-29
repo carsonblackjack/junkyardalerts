@@ -33,5 +33,5 @@
 {% endblock %}
 
 {% block scene %}
-<div class="yard scene" data-yard data-total="{{ vehicle_total() }}" data-lit="{{ message.count if link else 0 }}"{% if link %} data-seed="{{ picture_key(link.make, link.model, link.year_from, link.year_to) }}"{% endif %} aria-hidden="true"></div>
+<div class="yard scene" data-yard data-cars="{{ yard_cars() }}" data-lit="{{ message.shapes if link }}"{% if link %} data-seed="{{ picture_key(link.make, link.model, link.year_from, link.year_to) }}"{% endif %} aria-hidden="true"></div>
 {% endblock %}

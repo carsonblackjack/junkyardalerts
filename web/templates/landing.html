@@ -26,7 +26,7 @@
   </div>
 
   <div class="hero-yard" aria-hidden="true">
-    <div class="yard" id="hero-yard" data-yard data-total="{{ total_vehicles }}" data-lit="1"></div>
+    <div class="yard" id="hero-yard" data-yard data-cars="{{ yard_cars() }}" data-lit="1"></div>
     {{ sign("sign") }}
   </div>
   <button class="icon-btn hero-pause" id="hero-pause" type="button" aria-label="Pause the picture" hidden>{{ icon("pause") }}</button>
@@ -118,7 +118,7 @@
     <p class="close-alt"><a href="{{ url_for('routes.waitlist') }}">Not ready for an account? Get emailed when your car shows up</a></p>
   </div>
   <div class="close-yard" aria-hidden="true">
-    <div class="yard" id="close-yard" data-yard data-look="orange" data-total="{{ total_vehicles }}" data-lit="1" data-seed="yours" data-horizon="0.16"></div>
+    <div class="yard" id="close-yard" data-yard data-look="orange" data-cars="{{ yard_cars() }}" data-lit="1" data-seed="yours" data-horizon="0.16"></div>
     {{ sign("close-sign") }}
   </div>
 </section>
@@ -126,6 +126,7 @@
 
 {% block scripts %}
 <script id="yards-data" type="application/json">{{ yards|tojson }}</script>
+<script src="{{ asset('site/cars.js') }}" defer></script>
 <script src="{{ asset('site/yard.js') }}" defer></script>
 <script src="{{ asset('site/yard-live.js') }}" defer></script>
 <script src="{{ asset('site/landing.js') }}" defer></script>

@@ -50,5 +50,5 @@
 {% endblock %}
 
 {% block scene %}
-<div class="yard scene" data-yard data-total="{{ vehicle_total() }}" data-lit="{{ watch.count if watch else 1 }}"{% if watch %} data-seed="{{ watch.key }}"{% endif %} data-keep="0 0.55" aria-hidden="true"></div>
+<div class="yard scene" data-yard data-cars="{{ yard_cars() }}" data-lit="{{ watch.shapes if watch else 1 }}"{% if watch %} data-seed="{{ watch.key }}"{% endif %} data-keep="0 0.55" aria-hidden="true"></div>
 {% endblock %}

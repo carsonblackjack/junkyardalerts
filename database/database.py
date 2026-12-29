@@ -1567,28 +1567,6 @@ def deactivate_share_link(code):
     conn.close()
 
 
-def count_vehicles_in_yards(yards, make, model="", year_from="", year_to=""):
-    """How many vehicles match this make (and optionally model / year
-    range) across just these yards."""
-    if not yards:
-        return 0
-    placeholders = ", ".join("?" for _ in yards)
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(_q(f"""
-        SELECT COUNT(*)
-        FROM vehicles v
-        WHERE v.yard IN ({placeholders})
-        AND UPPER(v.make) = UPPER(?)
-        AND (? = '' OR UPPER(v.model) = UPPER(?))
-        AND (? = '' OR v.year >= ?)
-        AND (? = '' OR v.year <= ?)
-    """), (*yards, make, model, model, year_from, year_from, year_to, year_to))
-    count = cursor.fetchone()[0]
-    conn.close()
-    return count
-
-
 _EXPLORE_FILTER_SQL = """
     (? = '' OR v.yard = ?)
     AND (? = '' OR UPPER(v.make) = UPPER(?))
@@ -1678,6 +1656,26 @@ def get_explore_vehicle_count(yard="", make="", model="", year_from="", year_to=
     conn.close()
 
     return count
+
+
+def count_models(make="", model="", year_from="", year_to="", yards=()):
+    """[(make, model, how many), ...] for the vehicles that fit, in just
+    these yards or, with none given, in all of them."""
+    in_yards = f"AND v.yard IN ({', '.join('?' for _ in yards)})" if yards else ""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q(f"""
+        SELECT UPPER(v.make), UPPER(v.model), COUNT(*)
+        FROM vehicles v
+        WHERE {_EXPLORE_FILTER_SQL} {in_yards}
+        GROUP BY UPPER(v.make), UPPER(v.model)
+    """), (*_explore_filter_params("", make, model, year_from, year_to), *yards))
+    counts = cursor.fetchall()
+
+    conn.close()
+
+    return counts
 
 
 def get_make_counts():

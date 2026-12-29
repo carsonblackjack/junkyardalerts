@@ -56,7 +56,7 @@ from database.database import (
     get_waitlist_recipients,
     get_watchlist,
     get_yard_sync_times,
-    count_vehicles_in_yards,
+    count_models,
     log_login,
     log_outreach,
     mark_prospect_converted,
@@ -76,6 +76,7 @@ from database.database import (
     update_watchlist_item,
     use_reset_token,
 )
+from car_shapes import car_shape, shape_counts
 from local_time import today
 from notifications.emails import (
     render_invite_email_html,
@@ -126,9 +127,10 @@ def inject_signup_context():
     watch = session.get("pending_watch")
     if watch and request.endpoint in ("routes.register", "routes.login"):
         car = {key: watch[key] for key in CAR_FIELDS}
-        count = get_explore_vehicle_count(**car)
+        found = count_models(**car)
+        count = sum(row[2] for row in found)
         context["pending_watch"] = {
-            "count": count, "cars": presenters.cars_found(count, **car),
+            "count": count, "shapes": shape_counts(found), "cars": presenters.cars_found(count, **car),
             "text": presenters.watch_text(**car), "key": presenters.picture_key(**car),
         }
     return context
@@ -285,7 +287,7 @@ LANDING_EXTRA_YARDS = {"Trusty Pick-A-Part": ("Caldwell (Trusty)", "caldwell-2")
 
 
 def get_landing_yards():
-    """[{key, city, count, checked, recent: [{name, make, model, row, found}, ...]}, ...]
+    """[{key, city, count, checked, recent: [{name, make, model, shape, row, found}, ...]}, ...]
     for the home page's map."""
     sync_times = get_yard_sync_times()
     yards = []
@@ -298,7 +300,10 @@ def get_landing_yards():
         else:
             continue
         recent = [
-            {"name": f"{year} {presenters.car_name(make, model)}", "make": make.upper(), "model": model.upper(), "row": row, "found": presenters.day_found(date_found)}
+            {
+                "name": f"{year} {presenters.car_name(make, model)}", "make": make.upper(), "model": model.upper(),
+                "shape": car_shape(make, model), "row": row, "found": presenters.day_found(date_found),
+            }
             for year, make, model, row, date_found in get_recent_vehicles_for_yard(yard, 3)
         ]
         yards.append({"key": key, "city": city, "count": count, "checked": sync_times.get(yard), "recent": recent})
@@ -306,10 +311,10 @@ def get_landing_yards():
 
 
 @routes.app_template_global()
-def vehicle_total():
-    """How many cars to draw in the yard picture: one for every vehicle in
-    inventory."""
-    return sum(yard["count"] for yard in cached("yards", 60, get_landing_yards))
+def yard_cars():
+    """The cars to draw in the yard picture, one for every vehicle in
+    inventory, counted by shape."""
+    return cached("shapes", 60, lambda: shape_counts(count_models()))
 
 
 @routes.route("/")
@@ -332,9 +337,9 @@ def index():
 
 @routes.route("/api/counts/<make>")
 def api_counts(make):
-    """{model: {year: how many}} for one make: the "49 in the yards right
-    now" next to each car picker. It's public, so it's counts only. Which
-    yard and row they're in stays behind sign-up."""
+    """{model: {shape, years: {year: how many}}} for one make: the "49 in the
+    yards right now" next to each car picker. It's public, so it's counts
+    only. Which yard and row they're in stays behind sign-up."""
     make = make.upper()
     if make not in ALL_MAKES:
         return jsonify({}), 404
@@ -342,7 +347,7 @@ def api_counts(make):
     def load():
         models = {}
         for model, year, count in get_model_year_counts(make):
-            models.setdefault(model, {})[year] = count
+            models.setdefault(model, {"shape": car_shape(make, model), "years": {}})["years"][year] = count
         return models
 
     response = jsonify(cached(f"counts {make}", 300, load))
@@ -352,11 +357,11 @@ def api_counts(make):
 
 @routes.route("/api/cars")
 def api_cars():
-    """[[year, make, model, how many like it], ...] for a random thousand of
+    """[[year, make, model, how many like it, shape], ...] for a random thousand of
     the cars, so each one in the home page's picture can say what it is. Like
     api_counts, it's public and never says which yard or row."""
     response = jsonify(cached("cars", 300, lambda: [
-        list(car) for car in get_sample_vehicles(1000) if car[1] in ALL_MAKES
+        [*car, car_shape(car[1], car[2])] for car in get_sample_vehicles(1000) if car[1] in ALL_MAKES
     ]))
     response.headers["Cache-Control"] = "public, max-age=300"
     return response
@@ -600,6 +605,7 @@ def dashboard():
         first_name=session.get("first_name"),
         watches=watches,
         matches=matches,
+        match_shapes=shape_counts((match["make"], match["model"], 1) for match in matches),
         new_matches=[match for match in matches if match["is_new"]],
         yards=presenters.build_yards(counts_by_yard, get_yard_sync_times(), matches),
         total_vehicles=sum(count for _, count in counts_by_yard),
@@ -1051,19 +1057,21 @@ def share_message(search):
     now (so an old link never claims cars that have since left)."""
     area_label, yards = AREAS[search["area"]]
     car = (search["make"], search["model"], search["year_from"], search["year_to"])
-    count = count_vehicles_in_yards(yards, *car)
+    found = count_models(*car, yards=yards)
+    count = sum(row[2] for row in found)
 
     if count == 0:
         name = watch_label(*car)
         headline = f"Watching {area_label} yards for your {name}"
         summary = f"There's no {name} in {area_label} yards right now. Sign up and we'll email you when one shows up."
-        return {"count": 0, "headline": headline, "summary": summary, "button": "Sign up and get the email"}
+        return {"count": 0, "shapes": "", "headline": headline, "summary": summary, "button": "Sign up and get the email"}
 
     described = describe_search(*car, count)
     verb = "is" if count == 1 else "are"
     where = "where it is" if count == 1 else "where they are"
     return {
         "count": count,
+        "shapes": shape_counts(found),
         "headline": f"{described} in {area_label} yards",
         # For the page, which gives the years a line of their own.
         "title": f"{describe_search(search['make'], search['model'], '', '', count)} in {area_label} yards",
@@ -1089,7 +1097,8 @@ def build_outreach_plan(form):
 
     area_label, yards = AREAS[plan["area"]]
     plan["area_label"] = area_label
-    plan["count"] = count_vehicles_in_yards(yards, plan["make"], plan["model"], plan["year_from"], plan["year_to"])
+    found = count_models(plan["make"], plan["model"], plan["year_from"], plan["year_to"], yards=yards)
+    plan["count"] = sum(row[2] for row in found)
     described = describe_search(plan["make"], plan["model"], plan["year_from"], plan["year_to"], plan["count"])
     verb = "is" if plan["count"] == 1 else "are"
     plan["subject"] = f"{described} {verb} in {area_label} yards"
