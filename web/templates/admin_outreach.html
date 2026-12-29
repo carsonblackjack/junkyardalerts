@@ -1,194 +1,190 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon, picker_fields %}
 {% block title %}YardWatch | Outreach{% endblock %}
+{% set here = url_for("routes.admin_outreach") %}
+{% set email_plan = plan if plan and not plan.link_only else none %}
+
+{% macro car(make, model, year_from, year_to) %}{{ watch_name(make, model) }}{% if year_from or year_to %} <small>{{ years_text(year_from, year_to) }}</small>{% endif %}{% endmacro %}
+{% macro area_name(area) %}{{ areas[area][0]|replace("the ", "") if area in areas else area }}{% endmacro %}
+
 {% block content %}
-<h2>Outreach</h2>
-<p>Pick a car and an area. YardWatch counts how many are in those yards right now and emails people who haven't signed up, with a sign-up link that adds the car to their watchlist. Always preview first, and send yourself a test. For people you'd rather text or message, pick a car and choose "Get a link to share".</p>
+<div class="wrap page outreach">
+  <header class="page-head">
+    <div>
+      <h1>Outreach</h1>
+      <p class="lede">Tell people who haven't signed up how many of a car are in the yards. The link signs them up and starts watching for it.</p>
+    </div>
+    <a class="btn small" href="{{ url_for('routes.admin') }}">{{ icon("back") }}Admin</a>
+  </header>
 
-{% if not mailing_address_set %}
-    <ul class="flashes"><li><span>Set the <code>MAILING_ADDRESS</code> environment variable before sending. Marketing emails are legally required to include a real postal address, so sending is blocked until it's set. Test sends and share links still work.</span></li></ul>
-{% endif %}
+  {% if not mailing_address_set %}
+  <div class="flash error warning">{{ icon("alert") }}<span>You can't send yet. Marketing emails have to show a real postal address, so add yours as <code>MAILING_ADDRESS</code> in the site's environment variables. Test emails and share links still work.</span></div>
+  {% endif %}
 
-<form method="post" action="{{ url_for('routes.admin_outreach') }}" class="outreach-form">
-    <label>Year From (optional)
-        <select name="year_from" id="year-from-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}" {% if plan and plan.year_from == year %}selected{% endif %}>{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Year To (optional)
-        <select name="year_to" id="year-to-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}" {% if plan and plan.year_to == year %}selected{% endif %}>{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Make
-        <select name="make" id="make-select" required>
-            <option value="">Pick a make</option>
-            {% for make in makes %}
-                <option value="{{ make }}" {% if plan and plan.make == make %}selected{% endif %}>{{ make }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Model (optional)
-        <select name="model" id="model-select">
-            <option value="">Any model</option>
-            {% if plan and plan.model %}
-                <option value="{{ plan.model }}" selected>{{ plan.model }}</option>
-            {% endif %}
-        </select>
-    </label>
-    <label>Area
-        <select name="area">
-            {% for key, (label, yards) in areas.items() %}
-                <option value="{{ key }}" {% if plan and plan.area == key %}selected{% endif %}>{{ label|title }} ({{ yards|length }} yards)</option>
-            {% endfor %}
-        </select>
-    </label>
+  <form class="outreach-form" method="post" action="{{ here }}" data-car-picker>
+    <div class="steps">
+      <section>
+        <h2>The car</h2>
+        <div class="picker">
+          {{ picker_fields(makes, years, id="out", make=plan.make if plan else "", model=plan.model if plan else "", models=[plan.model] if plan and plan.model else [], year_from=plan.year_from if plan else "", year_to=plan.year_to if plan else "") }}
+        </div>
+        <fieldset class="chips">
+          <legend class="label">Count the cars in</legend>
+          {% for key, (label, yards) in areas.items() %}
+          <label class="chip"><input type="radio" name="area" value="{{ key }}"{{ " checked" if (plan.area == key if plan else loop.first) }}><span>{{ label|replace("the ", "") }}<small>{{ yards|length }} yards</small></span></label>
+          {% endfor %}
+        </fieldset>
+      </section>
 
-    <label class="wide">Who to email
-        <textarea name="emails" rows="4" placeholder="One email address per line. Only people who agreed to hear from you.">{{ plan.emails_raw if plan else "" }}</textarea>
-    </label>
-    <label class="checkbox-row wide">
-        <input type="checkbox" name="include_waitlist" value="1" {% if plan and plan.include_waitlist %}checked{% endif %}>
-        Also email the waitlist ({{ waitlist_ready }} confirmed and subscribed)
-    </label>
-
-    <div class="outreach-actions wide">
-        <button type="submit" name="action" value="preview">Preview</button>
-        <button type="submit" name="action" value="test" class="ghost">Send me a test</button>
-        <button type="submit" name="action" value="link" class="ghost">Get a link to share</button>
-        {% if plan and plan.ready %}
-            <input type="hidden" name="signature" value="{{ plan.signature }}">
-            <button type="submit" name="action" value="send"
-                    onclick="return confirm('Send this to {{ plan.recipients|length }} {{ 'person' if plan.recipients|length == 1 else 'people' }}? This cannot be undone.');">
-                Send to {{ plan.recipients|length }} {{ 'person' if plan.recipients|length == 1 else 'people' }}
-            </button>
+      <section id="link">
+        <h2>Text it</h2>
+        <p>Make a link to paste into a text or a message. The page always shows today's count.</p>
+        {% if new_link %}
+        <div class="new-link">
+          <p><b>{{ new_link.count|commas }}</b> matching right now</p>
+          <textarea rows="3" readonly aria-label="Message with the link">{{ new_link.text }}</textarea>
+          <div class="actions">
+            <button class="btn main" type="button" data-share="{{ new_link.text }}" hidden>Send it</button>
+            <button class="btn" type="button" data-copy="{{ new_link.text }}">{{ icon("copy") }}<span>Copy message</span></button>
+            <button class="btn" type="button" data-copy="{{ new_link.url }}">{{ icon("copy") }}<span>Copy just the link</span></button>
+          </div>
+        </div>
         {% endif %}
-    </div>
-</form>
+        <button class="btn" type="submit" name="action" value="link" formaction="{{ here }}#link">{{ "Make another link" if new_link else "Make a link" }}</button>
+      </section>
 
-{% if new_link %}
-    <h3>Your link</h3>
-    <p>{{ new_link.count }} matching right now. Copy the link by itself, or the whole message to paste into a text or DM.</p>
-    <div class="copy-row">
-        <input type="text" id="share-url" value="{{ new_link.url }}" readonly aria-label="Share link">
-        <button type="button" data-copy="share-url">Copy link</button>
+      <section>
+        <h2>Email it</h2>
+        <div class="field">
+          <label for="emails">Who to email</label>
+          <textarea id="emails" name="emails" rows="5" aria-describedby="emails-hint" spellcheck="false" autocapitalize="none">{{ plan.emails_raw if plan else "" }}</textarea>
+          <span class="hint" id="emails-hint">One address per line, and only people who agreed to hear from you. Up to {{ max_recipients }} at a time.</span>
+        </div>
+        <label class="check"><input type="checkbox" name="include_waitlist" value="1"{{ " checked" if plan and plan.include_waitlist }}><span>Email the waitlist too ({{ waitlist_ready }} confirmed)</span></label>
+        <div class="actions">
+          <button class="btn{{ '' if plan and plan.ready else ' main' }}" type="submit" name="action" value="preview" formaction="{{ here }}#preview">Preview</button>
+          <button class="btn" type="submit" name="action" value="test" formaction="{{ here }}#preview">Send me a test</button>
+        </div>
+      </section>
     </div>
-    <div class="copy-row">
-        <textarea id="share-text" rows="2" readonly aria-label="Message with link">{{ new_link.text }}</textarea>
-        <button type="button" data-copy="share-text">Copy message</button>
-    </div>
-{% endif %}
 
-{% if plan and not plan.link_only %}
-    <h3>Preview</h3>
-    {% if plan.errors %}
-        <ul class="flashes">
-            {% for error in plan.errors %}<li>{{ error }}</li>{% endfor %}
+    <section class="preview" id="preview" aria-labelledby="preview-title">
+      <h2 id="preview-title">Preview</h2>
+      {% if email_plan %}
+      {% for error in email_plan.errors %}<div class="flash error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endfor %}
+
+      {% if email_plan.ready %}
+      <input type="hidden" name="signature" value="{{ email_plan.signature }}">
+      <div class="send-to">
+        <p>Goes to <b>{{ count_of(email_plan.recipients|length, "person") }}</b></p>
+        <ul>{% for person in email_plan.recipients %}<li>{{ person.email }}{% if person.from_waitlist %} <small>waitlist</small>{% endif %}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+      {% if email_plan.skipped or email_plan.invalid or email_plan.overflow %}
+      <div class="send-to skipped">
+        <p>Left out</p>
+        <ul>
+          {% for email, why in email_plan.skipped %}<li>{{ email }} <small>{{ why }}</small></li>{% endfor %}
+          {% for address in email_plan.invalid %}<li>{{ address }} <small>not an email address</small></li>{% endfor %}
+          {% if email_plan.overflow %}<li>{{ email_plan.overflow }} more <small>over the limit of {{ max_recipients }}, so send again after this batch</small></li>{% endif %}
         </ul>
-    {% endif %}
-    {% if plan.count is defined and plan.subject is defined %}
-        <p><strong>{{ plan.count }}</strong> matching in {{ plan.area_label }}. Subject: <em>{{ plan.subject }}</em></p>
-    {% endif %}
-    {% if plan.recipients %}
-        <h4>Will send to {{ plan.recipients|length }}</h4>
-        <p class="sync-time">{% for r in plan.recipients %}{{ r.email }}{% if r.from_waitlist %} (waitlist){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
-    {% endif %}
-    {% if plan.skipped %}
-        <h4>Skipped</h4>
-        <ul class="yard-counts">
-            {% for email, why in plan.skipped %}<li>{{ email }}: {{ why }}</li>{% endfor %}
-        </ul>
-    {% endif %}
-    {% if plan.invalid %}
-        <p class="sync-time">Not valid email addresses, ignored: {{ plan.invalid|join(", ") }}</p>
-    {% endif %}
-    {% if plan.overflow %}
-        <p class="sync-time">{{ plan.overflow }} more are over the limit of {{ max_recipients }} per send. Send again after this batch.</p>
-    {% endif %}
-    {% if preview_html %}
-        <iframe class="email-preview" title="Email preview" sandbox srcdoc="{{ preview_html }}"></iframe>
-    {% endif %}
-{% endif %}
+      </div>
+      {% endif %}
+      {% if email_plan.ready %}
+      {% set people = count_of(email_plan.recipients|length, "person") %}
+      <button class="btn main wide" type="submit" name="action" value="send" data-ask="Send it to {{ people }}?" data-ask-text="“{{ email_plan.subject }}” goes out right away. There's no taking it back." data-ask-yes="Send it"{{ " disabled" if not mailing_address_set }}>Send to {{ people }}</button>
+      {% if not mailing_address_set %}<p class="hint">You can send once MAILING_ADDRESS is set.</p>{% endif %}
+      {% endif %}
 
-<h3>Share links</h3>
-{% if share_links %}
-    <p class="sync-time">Opened counts page visits (yours and link previews are left out where they can be spotted). Tapped is the sign-up button. Signed up is a finished account.</p>
-    <table>
-        <thead><tr><th>Car</th><th>Years</th><th>Area</th><th>Opened</th><th>Tapped</th><th>Signed up</th><th>Link</th><th></th></tr></thead>
-        <tbody>
-            {% for code, make, model, year_from, year_to, area, views, taps, signups in share_links %}
-                <tr>
-                    <td>{{ make }} {{ model }}</td>
-                    <td class="mono">{{ year_from or "any" }} to {{ year_to or "any" }}</td>
-                    <td>{{ areas[area][0] if area in areas else area }}</td>
-                    <td class="mono">{{ views }}</td>
-                    <td class="mono">{{ taps }}</td>
-                    <td class="mono">{{ signups }}</td>
-                    <td>
-                        <input type="hidden" id="link-{{ code }}" value="{{ website_url }}/s/{{ code }}">
-                        <button type="button" class="ghost" data-copy="link-{{ code }}">Copy</button>
-                    </td>
-                    <td>
-                        <form method="post" action="{{ url_for('routes.admin_share_link_off', code=code) }}" style="display: inline; margin: 0;"
-                              onsubmit="return confirm('Turn this link off? Anyone who opens it will see that it has ended.');">
-                            <button type="submit" class="ghost">Turn off</button>
-                        </form>
-                    </td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-{% else %}
-    <p>No links yet. Pick a car above and choose "Get a link to share".</p>
-{% endif %}
+      {% if preview_html %}
+      <div class="mail">
+        <p><small>Subject</small>{{ email_plan.subject }}</p>
+        <iframe title="The email" sandbox srcdoc="{{ preview_html }}"></iframe>
+      </div>
+      {% endif %}
+      {% else %}
+      <p class="preview-empty">Pick a car, add some people, and press Preview. You'll see the email and who gets it before anything goes out.</p>
+      {% endif %}
+    </section>
+  </form>
 
-<h3>Recent sends</h3>
-{% if recent_sends %}
-    <table>
-        <thead><tr><th>Sent</th><th>Car</th><th>Years</th><th>Area</th><th>Count</th><th>Recipients</th></tr></thead>
-        <tbody>
-            {% for sent_at, make, model, year_from, year_to, area, vehicle_count, recipients in recent_sends %}
-                <tr>
-                    <td>{{ sent_at[:10]|us_date }}</td>
-                    <td>{{ make }} {{ model }}</td>
-                    <td class="mono">{{ year_from or "any" }} to {{ year_to or "any" }}</td>
-                    <td>{{ areas[area][0] if area in areas else area }}</td>
-                    <td class="mono">{{ vehicle_count }}</td>
-                    <td class="mono">{{ recipients }}</td>
-                </tr>
-            {% endfor %}
-        </tbody>
+  <section class="block-wide">
+    <h2>Share links</h2>
+    {% if share_links %}
+    <p class="lede">Opened leaves out your own visits. Tapped means they pressed the sign-up button.</p>
+    <table class="table tight" id="links" data-long="8" data-noun="links">
+      <thead><tr><th>Car</th><th>Area</th><th class="n">Opened</th><th class="n">Tapped</th><th class="n">Signed up</th><th><span class="sr">Copy or turn off</span></th></tr></thead>
+      <tbody>
+        {% for code, make, model, year_from, year_to, area, views, taps, signups in share_links %}
+        <tr>
+          <td>{{ car(make, model, year_from, year_to) }}</td>
+          <td data-label="">{{ area_name(area) }}</td>
+          <td class="n" data-label="Opened">{{ views|commas }}</td>
+          <td class="n" data-label="Tapped">{{ taps|commas }}</td>
+          <td class="n" data-label="Signed up">{{ signups|commas }}</td>
+          <td class="do two">
+            <button class="btn plain small" type="button" data-copy="{{ website_url }}/s/{{ code }}">{{ icon("copy") }}<span>Copy</span><i class="sr"> link for {{ car(make, model, year_from, year_to)|striptags }}</i></button>
+            <form method="post" action="{{ url_for('routes.admin_share_link_off', code=code) }}" data-ask="Turn this link off?" data-ask-text="Anyone who opens it will see that it has ended." data-ask-yes="Turn it off" data-ask-bad>
+              <button class="btn plain small" type="submit">{{ icon("x") }}<span>Turn off</span></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
     </table>
-{% else %}
+    {% else %}
+    <p>No links yet. Pick a car above and make one.</p>
+    {% endif %}
+  </section>
+
+  <section class="block-wide">
+    <h2>Recent sends</h2>
+    {% if recent_sends %}
+    <table class="table tight" id="sends" data-long="8" data-noun="sends">
+      <thead><tr><th>Car</th><th>Sent</th><th>Area</th><th class="n">Cars</th><th class="n">People</th></tr></thead>
+      <tbody>
+        {% for sent_at, make, model, year_from, year_to, area, vehicle_count, recipients in recent_sends %}
+        <tr>
+          <td>{{ car(make, model, year_from, year_to) }}</td>
+          <td data-label="Sent">{{ sent_at|day_found }}</td>
+          <td data-label="">{{ area_name(area) }}</td>
+          <td class="n" data-label="Cars">{{ vehicle_count|commas }}</td>
+          <td class="n" data-label="People">{{ recipients|commas }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
     <p>Nothing sent yet.</p>
-{% endif %}
+    {% endif %}
+  </section>
 
-<h3>Prospects ({{ prospects|length }})</h3>
-<p class="sync-time">Everyone who isn't a user yet: the waitlist, and addresses you've emailed. An address can be emailed again after {{ recontact_days }} days, and never after they unsubscribe.</p>
-{% if prospects %}
-    <table>
-        <thead><tr><th>Email</th><th>Source</th><th>Looking for</th><th>Status</th><th>Last emailed</th></tr></thead>
-        <tbody>
-            {% for id, email, source, interest, confirmed, unsubscribed, created_at, last_emailed_at, converted_user_id in prospects %}
-                <tr>
-                    <td>{{ email }}</td>
-                    <td>{{ source }}</td>
-                    <td>{{ interest or "" }}</td>
-                    <td>{% if converted_user_id %}signed up{% elif unsubscribed %}unsubscribed{% elif confirmed %}confirmed{% else %}waiting to confirm{% endif %}</td>
-                    <td>{{ last_emailed_at[:10]|us_date if last_emailed_at else "never" }}</td>
-                </tr>
-            {% endfor %}
-        </tbody>
+  <section class="block-wide">
+    <div class="table-head">
+      <h2>Prospects</h2>
+      {% if prospects|length > 8 %}
+      <label class="find-in"><span class="sr">Find a prospect by email</span>{{ icon("search") }}<input type="search" data-find-in="prospects" placeholder="Find by email" autocomplete="off"></label>
+      {% endif %}
+    </div>
+    <p class="lede">The waitlist, and everyone you've emailed. You can email someone again after {{ recontact_days }} days, and never once they unsubscribe.</p>
+    {% if prospects %}
+    <table class="table tight" id="prospects" data-long="10" data-noun="prospects">
+      <thead><tr><th>Email</th><th>Wants</th><th>From</th><th>Status</th><th>Last emailed</th></tr></thead>
+      <tbody>
+        {% for id, email, source, interest, confirmed, unsubscribed, created_at, last_emailed_at, converted_user_id in prospects %}
+        <tr>
+          <td>{{ email }}</td>
+          <td data-label="{{ 'Wants' if interest }}">{{ interest or "Didn't say what they want" }}</td>
+          <td data-label="From">{{ "The waitlist" if source == "landing" else "You" if source == "admin" else source }}</td>
+          <td data-label="">{% if converted_user_id %}<b class="won">{{ icon("check") }}Signed up</b>{% elif unsubscribed %}Unsubscribed{% elif confirmed %}Confirmed{% else %}Waiting to confirm{% endif %}</td>
+          <td data-label="{{ 'Last emailed' if last_emailed_at }}">{{ last_emailed_at|day_found if last_emailed_at else "Never emailed" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
     </table>
-{% else %}
-    <p>No prospects yet.</p>
-{% endif %}
-
-<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
-<script src="{{ url_for('static', filename='copy.js') }}"></script>
+    {% else %}
+    <p>Nobody yet.</p>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

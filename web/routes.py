@@ -568,6 +568,8 @@ def settings():
             watchlist_matches="notify_watchlist_matches" in request.form,
         )
         update_preferred_yards(user_id, request.form.getlist("preferred_yards"))
+        if request.headers.get("Accept") == "application/json":  # saved as they go, without leaving the page
+            return jsonify({"saved": True})
         flash("Settings saved.", "success")
         return redirect(url_for("routes.settings"))
 
@@ -721,15 +723,16 @@ def spotted_toggle(vehicle_id):
 def admin():
     users = get_all_users()
     counts_by_yard = get_inventory_counts_by_yard()
-    total_vehicles = sum(count for _, count in counts_by_yard)
     viewer_is_super_admin = session.get("is_super_admin", False)
 
     context = {
         "users": users,
-        "counts_by_yard": counts_by_yard,
-        "total_vehicles": total_vehicles,
+        "joined_this_week": sum(presenters.within_days(user[2], 7) for user in users),
+        "watch_total": sum(user[5] for user in users),
+        "yards": presenters.build_yards(counts_by_yard, get_yard_sync_times()),
+        "most_in_a_yard": max((count for _, count in counts_by_yard), default=0),
+        "total_vehicles": sum(count for _, count in counts_by_yard),
         "viewer_is_super_admin": viewer_is_super_admin,
-        "yard_sync_times": get_yard_sync_times(),
     }
 
     if viewer_is_super_admin:
@@ -740,10 +743,10 @@ def admin():
             resync_started_by=resync_started_by,
             resync_scope=resync_scope,
             resync_yard_names=get_yard_names(),
-            top_searches=get_top_searches(),
-            top_watchlist_demand=get_top_watchlist_demand(),
-            unmet_searches=get_unmet_searches(),
-            unmet_watchlist_demand=get_unmet_watchlist_demand(),
+            top_searches=presenters.search_rows(get_top_searches()),
+            top_watchlist_demand=presenters.demand_rows(get_top_watchlist_demand()),
+            unmet_searches=presenters.search_rows(get_unmet_searches()),
+            unmet_watchlist_demand=presenters.demand_rows(get_unmet_watchlist_demand()),
             invite_codes=get_invite_codes(),
         )
 
@@ -755,6 +758,9 @@ def admin():
 def admin_set_admin(user_id):
     make_admin = request.form.get("make_admin") == "1"
     set_admin_status(user_id, make_admin)
+    user = get_user_by_id(user_id)
+    if user:
+        flash(f"{user[1]} {'is an admin now' if make_admin else 'is no longer an admin'}.", "success")
     return redirect(url_for("routes.admin"))
 
 
@@ -783,7 +789,8 @@ def admin_generate_codes():
     count = request.form.get("count", type=int) or 0
     count = max(min(count, 100), 1)
     generate_invite_codes(count, datetime.now(timezone.utc).isoformat())
-    return redirect(url_for("routes.admin"))
+    flash(f"Made {presenters.count_of(count, 'invite code')}.", "success")
+    return redirect(url_for("routes.admin") + "#codes")
 
 
 @routes.route("/admin/invite", methods=["POST"])
@@ -962,20 +969,12 @@ def _plan_signature(plan):
 
 def read_car_search(form):
     """The car and area picked on the outreach form, plus any problems."""
-    search = {
-        "make": form.get("make", "").strip().upper(),
-        "model": form.get("model", "").strip().upper(),
-        "year_from": form.get("year_from", "").strip(),
-        "year_to": form.get("year_to", "").strip(),
-        "area": form.get("area", "treasure_valley"),
-    }
+    search = {**read_car(form), "area": form.get("area", "treasure_valley")}
     errors = []
     if not search["make"]:
         errors.append("Pick a make.")
     if search["area"] not in AREAS:
         errors.append("Pick an area.")
-    if search["year_from"] and search["year_to"] and search["year_from"] > search["year_to"]:
-        errors.append("Year From can't be after Year To.")
     return search, errors
 
 
@@ -1120,7 +1119,8 @@ def admin_outreach():
                 flash(f"Test email sent to {session['user_email']}.", "success")
             except Exception as e:
                 flash(f"The test email failed to send: {e}", "error")
-            return redirect(url_for("routes.admin_outreach"))
+            if not plan["recipients"]:
+                plan["errors"] = []  # a test doesn't need anyone to send to
 
         if action == "send":
             if not hmac.compare_digest(request.form.get("signature", ""), plan.get("signature", "x")):
@@ -1163,7 +1163,7 @@ def admin_outreach():
                 flash(message, "error" if failed else "success")
                 return redirect(url_for("routes.admin_outreach"))
 
-        if action == "preview" and plan["ready"]:
+        if plan.get("car_ok"):
             address = MAILING_ADDRESS or "[mailing address not set]"
             preview_html = render_outreach_html(plan["headline"], plan["summary"], "#", address)
 

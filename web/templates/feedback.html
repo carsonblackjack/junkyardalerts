@@ -1,8 +1,21 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}YardWatch | Feedback{% endblock %}
+{% set form_url = "https://docs.google.com/forms/d/e/1FAIpQLScHGRYem9zODCOGyneEdCUulYxdU1_oquM0EYFu73T748Ckuw/viewform" %}
+
 {% block content %}
-<h2>Beta Feedback</h2>
-<p>Running into bugs, confused by something, or want a feature that's not here? This goes straight to us.</p>
-<div class="embed-frame">
-    <iframe src="https://docs.google.com/forms/d/e/1FAIpQLScHGRYem9zODCOGyneEdCUulYxdU1_oquM0EYFu73T748Ckuw/viewform?embedded=true" width="640" height="1696" frameborder="0" marginheight="0" marginwidth="0">Loading…</iframe>
+<div class="wrap page feedback">
+  <header>
+    <h1>Tell us what to fix</h1>
+    <p class="lede">Found a bug, got confused, or want something that isn't here? This goes straight to us.</p>
+    <p class="feedback-links">
+      <a class="btn small" href="{{ form_url }}" target="_blank" rel="noopener">Open the form in a new tab{{ icon("external") }}</a>
+      <a class="btn plain small" href="mailto:yardwatchadmin@gmail.com?subject=YardWatch%20feedback">Email us instead</a>
+    </p>
+  </header>
+  <div class="form-frame">
+    <p>Loading the form…</p>
+    <iframe src="{{ form_url }}?embedded=true" title="Feedback form"></iframe>
+  </div>
 </div>
 {% endblock %}

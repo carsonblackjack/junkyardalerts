@@ -1,237 +1,188 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}YardWatch | Admin{% endblock %}
+
+{# A ranked list: [(name, note, value), ...], biggest first. #}
+{% macro bars(rows, hot=false) %}
+{% macro bar(name, note, value) %}
+<li style="--share: {{ (value / rows[0][2] * 100)|round(1) }}%"><span>{{ name }}{% if note %} <small>{{ note }}</small>{% endif %}</span><b>{{ value|commas }}</b></li>
+{% endmacro %}
+<div class="bars{{ ' hot-bars' if hot }}">
+  <ol>{% for row in rows[:8] %}{{ bar(*row) }}{% endfor %}</ol>
+  {% if rows|length > 8 %}
+  <details class="more"><summary>Show {{ rows|length - 8 }} more</summary><ol start="9">{% for row in rows[8:] %}{{ bar(*row) }}{% endfor %}</ol></details>
+  {% endif %}
+</div>
+{% endmacro %}
+
 {% block content %}
-<h2>Admin Panel</h2>
-
-<h3>System Overview</h3>
-<p>Tracking <strong>{{ total_vehicles }}</strong> vehicles across {{ counts_by_yard|length }} yards.</p>
-<ul class="yard-counts">
-    {% for yard, count in counts_by_yard %}
-        <li>{{ yard }}: {{ count }} <span class="sync-time">(synced {{ yard_sync_times.get(yard)|relative_time }})</span></li>
-    {% endfor %}
-</ul>
-
-{% if viewer_is_super_admin %}
-    <h3>Resync Yards</h3>
-    <p>Checks a yard right now, saves anything new, sends users their alerts, and emails you a report. One yard takes a few minutes, all of them 10 or more, so the report arrives by email rather than on this page.</p>
-    {% if resync_running %}
-        <p class="sync-time">A resync of {{ resync_scope }} is running now - started {{ resync_started_at|relative_time }} by {{ resync_started_by }}.</p>
-    {% else %}
-        <form method="post" action="{{ url_for('routes.admin_resync') }}" onsubmit="return confirm('Start this resync now? Users will get alert emails for anything new.');">
-            <label>Which Yard
-                <select name="yard">
-                    <option value="">All yards</option>
-                    {% for yard in resync_yard_names %}
-                        <option value="{{ yard }}">{{ yard }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-            <button type="submit">Resync Now</button>
-        </form>
+{% set behind = yards|selectattr("stale")|list %}
+<div class="wrap page admin">
+  <header class="page-head">
+    <div>
+      <h1>Admin</h1>
+      <p class="lede">
+        {% if behind %}
+        <b class="late">{{ icon("alert") }}{{ behind|map(attribute="name")|map("yard_short")|and_list }} {{ "hasn't" if behind|length == 1 else "haven't" }} been checked in over 13 hours.</b>
+        {% else %}
+        Every yard's been checked on time.
+        {% endif %}
+      </p>
+    </div>
+    {% if viewer_is_super_admin %}
+    <a class="btn main" href="{{ url_for('routes.admin_outreach') }}">Open outreach{{ icon("arrow") }}</a>
     {% endif %}
-{% endif %}
+  </header>
 
-{% if viewer_is_super_admin %}
-    <h3>Outreach</h3>
-    <p>Tell people who haven't signed up yet how many of a car are in the yards, with a link that adds it to their watchlist.</p>
-    <p><a class="export-link" href="{{ url_for('routes.admin_outreach') }}">Open outreach</a></p>
-{% endif %}
+  <ul class="stats">
+    <li><b>{{ total_vehicles|commas }}</b>vehicles in {{ yards|length|number_word }} yards</li>
+    <li><b>{{ users|length|commas }}</b>{{ "person" if users|length == 1 else "people" }} signed up{{ ", " ~ joined_this_week ~ " this week" if joined_this_week }}</li>
+    <li><b>{{ watch_total|commas }}</b>{{ "car" if watch_total == 1 else "cars" }} being watched for</li>
+  </ul>
 
-<h3>Users ({{ users|length }})</h3>
-{% if users %}
-    <table>
-        <thead>
-            <tr>
-                <th>Email</th>
-                <th>Joined</th>
-                <th>Watchlist Items</th>
-                <th>Admin</th>
-                {% if viewer_is_super_admin %}<th>Actions</th>{% endif %}
-            </tr>
-        </thead>
-        <tbody>
-            {% for user_id, email, created_at, is_admin, is_super_admin, watchlist_count in users %}
-                <tr>
-                    <td>{{ email }}</td>
-                    <td>{{ created_at|us_date }}</td>
-                    <td>{{ watchlist_count }}</td>
-                    <td>{{ "Yes" if is_admin else "No" }}{% if is_super_admin %} (Master){% endif %}</td>
-                    {% if viewer_is_super_admin %}
-                        <td>
-                            {% if is_super_admin %}
-                                <span class="sync-time">protected</span>
-                            {% elif is_admin %}
-                                <form method="post" action="{{ url_for('routes.admin_set_admin', user_id=user_id) }}" style="display: inline;">
-                                    <input type="hidden" name="make_admin" value="0">
-                                    <button type="submit">Remove Admin</button>
-                                </form>
-                            {% else %}
-                                <form method="post" action="{{ url_for('routes.admin_set_admin', user_id=user_id) }}" style="display: inline;">
-                                    <input type="hidden" name="make_admin" value="1">
-                                    <button type="submit">Make Admin</button>
-                                </form>
-                            {% endif %}
-                        </td>
-                    {% endif %}
-                </tr>
-            {% endfor %}
-        </tbody>
+  <div class="admin-pair">
+    <section>
+      <h2>Yards</h2>
+      <ul class="bars yard-bars">
+        {% for yard in yards|sort(attribute="count", reverse=true) %}
+        <li style="--share: {{ (yard.count / most_in_a_yard * 100)|round(1) }}%">
+          <span>{{ yard.name|yard_city }} <small>{{ yard.name|yard_company }}</small></span>
+          <b>{{ yard.count|commas }}</b>
+          <em{% if yard.stale %} class="late"{% endif %}>{{ icon("alert") if yard.stale }}Checked {{ yard.synced_at|relative_time }}</em>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {% if viewer_is_super_admin %}
+    <section class="box">
+      <h2>Resync</h2>
+      {% if resync_running %}
+      <p>Checking {{ resync_scope }} now. {{ resync_started_by }} started it {{ resync_started_at|relative_time }}, and the report goes to their email when it's done.</p>
+      {% else %}
+      <p>Checks a yard right now, saves anything new, and sends people their alerts. One yard takes a few minutes, all of them 10 or more, so the report comes by email.</p>
+      <form method="post" action="{{ url_for('routes.admin_resync') }}" data-ask="Start a resync?" data-ask-text="People will get alert emails for anything new." data-ask-yes="Start it">
+        <div class="field">
+          <label for="resync-yard">Yard</label>
+          <select id="resync-yard" name="yard">
+            <option value="">All yards</option>
+            {% for yard in resync_yard_names %}<option value="{{ yard }}">{{ yard }}</option>{% endfor %}
+          </select>
+        </div>
+        <button class="btn wide" type="submit">Resync now</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  {% if viewer_is_super_admin %}
+  <section class="block-wide">
+    <h2>What to buy at auction</h2>
+    <p class="lede">People want these and no yard has one.</p>
+    <div class="twin">
+      <div>
+        <h3>Watched for</h3>
+        {% if unmet_watchlist_demand %}{{ bars(unmet_watchlist_demand, hot=true) }}{% else %}<p>Every car on a watchlist has at least one match in the yards right now.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Searched for</h3>
+        {% if unmet_searches %}{{ bars(unmet_searches, hot=true) }}{% else %}<p>None of the top searches came up empty.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="block-wide">
+    <h2>What people want most</h2>
+    <p class="lede">In the yards or not.</p>
+    <div class="twin">
+      <div>
+        <h3>Watched for</h3>
+        {% if top_watchlist_demand %}{{ bars(top_watchlist_demand) }}{% else %}<p>Nobody's watching for anything yet.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Searched for</h3>
+        {% if top_searches %}{{ bars(top_searches) }}{% else %}<p>No searches yet.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="block-wide">
+    <div class="table-head">
+      <h2>People</h2>
+      {% if users|length > 8 %}
+      <label class="find-in"><span class="sr">Find a person by email</span>{{ icon("search") }}<input type="search" data-find-in="people" placeholder="Find by email" autocomplete="off"></label>
+      {% endif %}
+    </div>
+    {% if users %}
+    <table class="table tight" id="people" data-long="10" data-noun="people">
+      <thead><tr><th>Email</th><th>Joined</th><th class="n">Watches</th><th>Role</th>{% if viewer_is_super_admin %}<th><span class="sr">Change role</span></th>{% endif %}</tr></thead>
+      <tbody>
+        {% for user_id, email, created_at, is_admin, is_super_admin, watchlist_count in users|reverse %}
+        <tr>
+          <td>{{ email }}</td>
+          <td data-label="Joined">{{ created_at|day_found }}</td>
+          <td class="n" data-label="Watches">{{ watchlist_count }}</td>
+          <td data-label=""{% if not is_admin %} class="wide-only"{% endif %}>{{ "Owner" if is_super_admin else "Admin" if is_admin else "Member" }}</td>
+          {% if viewer_is_super_admin %}
+          <td class="do">
+            {% if not is_super_admin %}
+            <form method="post" action="{{ url_for('routes.admin_set_admin', user_id=user_id) }}" data-ask="{{ 'Remove this admin?' if is_admin else 'Make them an admin?' }}" data-ask-text="{{ email ~ (' will go back to being a regular member.' if is_admin else ' will see this page: everyone\'s email address, the yards, and how fresh each one is.') }}" data-ask-yes="{{ 'Remove admin' if is_admin else 'Make admin' }}">
+              <input type="hidden" name="make_admin" value="{{ 0 if is_admin else 1 }}">
+              <button class="btn plain small" type="submit">{{ "Remove admin" if is_admin else "Make admin" }}<i class="sr"> {{ email }}</i></button>
+            </form>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
     </table>
-{% else %}
-    <p>No users yet.</p>
-{% endif %}
-
-{% if viewer_is_super_admin %}
-    <h3>Invite Codes</h3>
-    {% if invite_required %}
-        <p>Registration requires one of these during the beta. Each code works once.</p>
     {% else %}
-        <p>The beta is public, so a code is optional. Codes still track who you invited. Each code works once.</p>
+    <p>Nobody's signed up yet.</p>
     {% endif %}
+  </section>
 
-    <h4>Invite Someone by Email</h4>
-    <p>Generates a code and emails it to them directly, with a link to sign up.</p>
-    <form method="post" action="{{ url_for('routes.admin_invite') }}">
-        <label>Email
-            <input type="email" name="email" required>
-        </label>
-        <button type="submit">Send Invite</button>
-    </form>
-
-    <h4>Generate a Batch</h4>
-    <p>For handing out codes yourself (text, in person, etc.) without emailing them.</p>
-    <form method="post" action="{{ url_for('routes.admin_generate_codes') }}">
-        <label>How Many
-            <input type="number" name="count" min="1" max="100" value="10">
-        </label>
-        <button type="submit">Generate Codes</button>
-    </form>
-
+  {% if viewer_is_super_admin %}
+  <section class="block-wide">
+    <h2>Invite codes</h2>
+    <p class="lede">{% if invite_required %}People need one of these to sign up during the beta.{% else %}Anyone can sign up without one. A code tells you who came from your invite.{% endif %} Each code works once.</p>
+    <div class="twin forms">
+      <form method="post" action="{{ url_for('routes.admin_invite') }}">
+        <div class="field">
+          <label for="invite-email">Email someone an invite</label>
+          <input id="invite-email" type="email" name="email" placeholder="them@example.com" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <button class="btn" type="submit" data-busy="Sending…">Send invite</button>
+      </form>
+      <form method="post" action="{{ url_for('routes.admin_generate_codes') }}">
+        <div class="field">
+          <label for="code-count">Make codes to hand out</label>
+          <input id="code-count" type="number" name="count" min="1" max="100" value="10" inputmode="numeric" required>
+        </div>
+        <button class="btn" type="submit" data-busy="Making them…">Make codes</button>
+      </form>
+    </div>
     {% if invite_codes %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Code</th>
-                    <th>Created</th>
-                    <th>Sent To</th>
-                    <th>Status</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for code, created_at, sent_to_email, used_by_email, used_at in invite_codes %}
-                    <tr>
-                        <td class="mono">{{ code }}</td>
-                        <td>{{ created_at|us_date }}</td>
-                        <td>{{ sent_to_email or "-" }}</td>
-                        <td>{% if used_by_email %}Used by {{ used_by_email }}{% else %}Unused{% endif %}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <table class="table tight" id="codes" data-long="8" data-noun="codes">
+      <thead><tr><th>Code</th><th>Made</th><th>Sent to</th><th>Used by</th><th><span class="sr">Copy</span></th></tr></thead>
+      <tbody>
+        {% for code, created_at, sent_to_email, used_by_email, used_at in invite_codes %}
+        <tr{% if used_by_email %} class="done"{% endif %}>
+          <td class="code">{{ code }}</td>
+          <td data-label="Made">{{ created_at|day_found }}</td>
+          <td {% if sent_to_email %}data-label="Sent to"{% else %}class="wide-only"{% endif %}>{{ sent_to_email or "Not emailed" }}</td>
+          <td data-label="{{ 'Used by' if used_by_email }}">{{ used_by_email or "Not used" }}</td>
+          <td class="do">{% if not used_by_email %}<button class="btn plain small" type="button" data-copy="{{ code }}">{{ icon("copy") }}<span>Copy</span><i class="sr"> code {{ code }}</i></button>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
     {% else %}
-        <p>No codes generated yet.</p>
+    <p>No codes yet.</p>
     {% endif %}
-
-    <h3>Analytics</h3>
-    <p>What people are searching for and watchlisting, most popular first.</p>
-
-    <h4>What to Buy at Auction</h4>
-    <p>Demand with nothing in current inventory to match it - the clearest signal of what's worth bidding on.</p>
-
-    <p class="analytics-subhead">Watchlisted, but nobody has one</p>
-    {% if unmet_watchlist_demand %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Make</th>
-                    <th>Model</th>
-                    <th>Years</th>
-                    <th>Watchers</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for make, model, watcher_count, year_from, year_to in unmet_watchlist_demand %}
-                    <tr>
-                        <td>{{ make }}</td>
-                        <td>{{ model if model else "(any)" }}</td>
-                        <td>{% if year_from or year_to %}{{ year_from or "any" }}-{{ year_to or "any" }}{% else %}any{% endif %}</td>
-                        <td>{{ watcher_count }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p>Every watchlisted make/model has at least one match in inventory right now.</p>
-    {% endif %}
-
-    <p class="analytics-subhead">Searched for, but came up empty</p>
-    {% if unmet_searches %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Search</th>
-                    <th>Times Searched</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for query, times_searched in unmet_searches %}
-                    <tr>
-                        <td>{{ query }}</td>
-                        <td>{{ times_searched }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p>No unmet searches among the top results.</p>
-    {% endif %}
-
-    <h4>Top Searches</h4>
-    {% if top_searches %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Search</th>
-                    <th>Times Searched</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for query, times_searched in top_searches %}
-                    <tr>
-                        <td>{{ query }}</td>
-                        <td>{{ times_searched }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p>No searches logged yet.</p>
-    {% endif %}
-
-    <h4>Top Watchlist Demand</h4>
-    {% if top_watchlist_demand %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Make</th>
-                    <th>Model</th>
-                    <th>Years</th>
-                    <th>Watchers</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for make, model, watcher_count, year_from, year_to in top_watchlist_demand %}
-                    <tr>
-                        <td>{{ make }}</td>
-                        <td>{{ model if model else "(any)" }}</td>
-                        <td>{% if year_from or year_to %}{{ year_from or "any" }}-{{ year_to or "any" }}{% else %}any{% endif %}</td>
-                        <td>{{ watcher_count }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p>No watchlist items yet.</p>
-    {% endif %}
-{% endif %}
-
+  </section>
+  {% endif %}
+</div>
 {% endblock %}

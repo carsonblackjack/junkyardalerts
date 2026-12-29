@@ -65,6 +65,8 @@ def display_model(model):
 
 
 def pluralize(noun):
+    if noun == "person":
+        return "people"
     if noun.endswith(("s", "x", "z", "ch", "sh")):
         return noun + "es"
     if noun.endswith("y") and noun[-2:-1] not in "aeiou":

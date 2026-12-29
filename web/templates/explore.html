@@ -51,7 +51,7 @@
         {% for chip in chips %}
         <li><a class="chip" href="{{ url_for('routes.explore') }}?{{ chip.query }}" aria-label="Remove filter: {{ chip.label }}"><span>{{ chip.label }}{{ icon("x") }}</span></a></li>
         {% endfor %}
-        {% if chips|length > 1 %}<li><a class="btn plain small" href="{{ url_for('routes.explore') }}">Clear all</a></li>{% endif %}
+        <li class="clear{{ ' phone-only' if chips|length == 1 }}"><a class="btn plain small" href="{{ url_for('routes.explore') }}">Clear all</a></li>
       </ul>
       {% endif %}
       {% if can_watch and finds %}{{ watch_button("line") }}{% endif %}
@@ -101,5 +101,4 @@
     {% endif %}
   </div>
 </div>
-<p class="toast" id="toast" role="status" hidden></p>
 {% endblock %}

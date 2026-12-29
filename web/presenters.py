@@ -67,6 +67,14 @@ def picture_key(make, model="", year_from="", year_to=""):
     return f"{make}|{model}|{year_from or '0000'}|{year_to or '9999'}"
 
 
+def and_list(words):
+    """"Boise, Nampa, and Caldwell"."""
+    words = list(words)
+    if len(words) < 3:
+        return " and ".join(words)
+    return ", ".join(words[:-1]) + f", and {words[-1]}"
+
+
 def number_word(number):
     """Small numbers read better as words: "six yards"."""
     return NUMBER_WORDS[number] if 0 <= number < len(NUMBER_WORDS) else f"{number:,}"
@@ -132,10 +140,14 @@ def day_found(value):
     return text if day.year == today().year else f"{text}, {day.year}"
 
 
+def within_days(value, days):
+    day = _parse_day(value)
+    return bool(day) and (today() - day).days <= days
+
+
 def is_new(value):
     """Found today or yesterday."""
-    day = _parse_day(value)
-    return bool(day) and (today() - day).days <= 1
+    return within_days(value, 1)
 
 
 def is_stale(value, hours=13):
@@ -225,6 +237,21 @@ def build_yards(counts_by_yard, sync_times, matches=()):
     ]
 
 
+# ---- Admin ----
+
+def demand_rows(rows):
+    """Watchlist demand as (name, note, count), for a ranked list."""
+    return [
+        (watch_name(make, model), years_text(year_from, year_to) if year_from or year_to else "", count)
+        for make, model, count, year_from, year_to in rows
+    ]
+
+
+def search_rows(rows):
+    """Searches as (name, note, count), for a ranked list."""
+    return [(f"“{query.lower()}”", "", count) for query, count in rows]
+
+
 # ---- Explore ----
 
 def page_numbers(page, total_pages):
@@ -269,6 +296,7 @@ def filter_chips(filters):
 
 
 FILTERS = {
+    "and_list": and_list,
     "commas": commas,
     "day_found": day_found,
     "is_new": is_new,

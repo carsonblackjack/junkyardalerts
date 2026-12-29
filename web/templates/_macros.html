@@ -67,6 +67,7 @@
 
 {% macro make_options(makes, selected="", blank="Pick a make") %}
 <option value="">{{ blank }}</option>
+{% if selected and selected not in makes %}<option value="{{ selected }}" selected>{{ selected|make_name }}</option>{% endif %}
 {% for make in makes %}<option value="{{ make }}"{{ " selected" if make == selected }}>{{ make|make_name }}</option>{% endfor %}
 {% endmacro %}
 

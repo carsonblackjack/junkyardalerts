@@ -7,7 +7,7 @@
 @font-face { font-family: "Big Shoulders Display"; src: url("../fonts/big-shoulders-display-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Archivo"; src: url("../fonts/archivo-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
-:root {
+:root, [data-theme="dark"] {
   color-scheme: dark;
   --bg: #0D0E0E;
   --surface: #141617;
@@ -28,9 +28,10 @@
   --good: #7BCB97;
   --bad: #FF8A7A;
   --bad-bg: #2A1614;
+}
+:root {
   --ink: #0D0E0E;
   --paper: #ECE8E1;
-
   --display: "Big Shoulders Display", Impact, "Arial Narrow", sans-serif;
   --body: "Archivo", "Helvetica Neue", Arial, sans-serif;
   --radius: 3px;
@@ -79,6 +80,7 @@ h2 { font-size: clamp(1.75rem, 1.5rem + 1vw, 2.25rem); }
 h3 { font-size: 1.375rem; }
 p { margin: 0; text-wrap: pretty; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
+legend { padding: 0; }
 time, .num { font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
 [data-theme="bright"] :focus-visible { outline-color: var(--ink); }
@@ -149,7 +151,7 @@ input[type="text"], input[type="email"], input[type="password"], input[type="sea
   background: var(--surface-2); border: 1px solid var(--line-2); border-radius: var(--radius);
   color: var(--text); font-size: 1rem; transition: border-color .15s, background .15s;
 }
-[data-theme="bright"] :is(input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], select, textarea) { background: #FFFFFF; }
+[data-theme="bright"] :is(input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], select, textarea) { background-color: #FFFFFF; }
 textarea { min-height: 128px; padding: 12px 14px; line-height: 1.5; resize: vertical; }
 input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
 :is(input, select, textarea):hover { border-color: var(--text-3); }
@@ -200,6 +202,38 @@ input[type="checkbox"]:checked {
   .pick select, [data-theme="bright"] .pick select { height: 66px; padding: 22px 34px 0 16px; font-size: 1.0625rem; background-position: right 14px top 39px; }
   .pick:nth-of-type(3)::before { display: none; }
   .pick:nth-of-type(n+3)::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--rule); }
+}
+
+/* ---- Tables: rows on a wide screen, stacked and labeled on a phone ---- */
+.table { width: 100%; border-collapse: collapse; line-height: 1.4; text-align: left; font-variant-numeric: tabular-nums; }
+.table th { padding: 0 24px 10px 0; font-size: .9375rem; font-weight: 600; color: var(--text-3); vertical-align: bottom; }
+.table td { padding: 14px 24px 14px 0; border-top: 1px solid var(--line); color: var(--text-2); vertical-align: middle; }
+.table td:first-child { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.table :is(th, td):last-child { padding-right: 0; }
+.table small { font-size: .9375rem; font-weight: 400; color: var(--text-3); margin-left: 6px; white-space: nowrap; }
+.table .n { text-align: right; }
+.table .n + :not(.n) { padding-left: 24px; }
+.table .do { text-align: right; white-space: nowrap; padding-block: 6px; }
+.table .do form { display: inline-block; }
+@media (max-width: 760px) {
+  .table, .table tbody { display: block; }
+  .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table tr { display: block; padding: 14px 0 12px; border-top: 1px solid var(--line-2); }
+  .table td { display: block; padding: 2px 0; border: 0; }
+  .table td:first-child { font-size: 1.0625rem; margin-bottom: 4px; }
+  .table .n, .table .do { text-align: left; }
+  .table .n + :not(.n) { padding-left: 0; }
+  .table td[data-label]::before { content: attr(data-label); display: inline-block; min-width: 108px; margin-right: 12px; color: var(--text-3); }
+  .table td[data-label=""]::before { content: none; }
+  .table .wide-only { display: none !important; }
+  /* A tight table: a name, one line of details, and what you can do about it. */
+  .table.tight tr { position: relative; padding-right: 112px; min-height: 72px; }
+  .table.tight tr:has(.two), .table.tight tr:not(:has(.do)) { padding-right: 0; }
+  .table.tight td { display: inline-block; margin-right: 14px; font-size: .9375rem; }
+  .table.tight td:first-child { display: block; margin: 0 0 2px; font-size: 1.0625rem; }
+  .table.tight td[data-label]::before { min-width: 0; margin-right: 5px; }
+  .table.tight .do { position: absolute; right: -12px; top: 50%; margin: -22px 0 0; }
+  .table.tight .do.two { position: static; display: block; margin: 2px 0 0 -12px; }
 }
 
 /* ---- Messages ---- */
@@ -306,6 +340,8 @@ details.more[open] summary { margin-bottom: 4px; }
 .doc article li { margin-top: 8px; padding-left: 4px; }
 .doc article li::marker { color: var(--orange); }
 .doc article strong { color: var(--text); font-weight: 650; }
+.doc .table { margin: 20px 0 8px; font-size: 1rem; line-height: 1.45; }
+.doc .table td { vertical-align: top; }
 @media (min-width: 960px) {
   .doc { grid-template-columns: 300px minmax(0, 1fr); gap: 56px clamp(48px, 8vw, 120px); }
   .doc header { grid-column: 1 / -1; }

@@ -162,7 +162,7 @@
           {% endfor %}
         </ul>
         {% if alert_yards and watches %}
-        <p class="hint">Your emails only cover {{ alert_yards|map("yard_short")|join(", ") }}. <a href="{{ url_for('routes.settings') }}#yards">Change</a></p>
+        <p class="hint">Your emails only cover {{ alert_yards|map("yard_short")|and_list }}. <a href="{{ url_for('routes.settings') }}#yards">Change</a></p>
         {% endif %}
       </section>
 
