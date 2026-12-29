@@ -35,7 +35,10 @@
       <div class="switches">
         {{ switch("notify_watchlist_matches", notify_watchlist_matches, "Your matches", "The yard and row of every new car that fits one of your watches.") }}
         {{ switch("notify_recently_found", notify_recently_found, "Every new car", "Everything the yards add, any make or model. That can be four emails a day.") }}
-        {{ switch("notify_daily_summary", notify_daily_summary, "Daily summary", "How many cars each yard has, once a day.") }}
+        {{ switch("notify_daily_summary", notify_daily_summary, "Daily summary", "How many cars came in and how many each yard has, once a day.") }}
+        <div class="sub-switch"><div>
+          {{ switch("summary_lists_cars", summary_lists_cars, "List the new cars", "Every car since yesterday, by yard and row, right in the daily summary.") }}
+        </div></div>
       </div>
     </section>
 

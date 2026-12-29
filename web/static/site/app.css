@@ -365,11 +365,18 @@
 .switch:first-child { border-top: 0; padding-top: 0; }
 .switch:last-child { padding-bottom: 0; }
 .switch b { display: block; font-size: 1.0625rem; font-weight: 650; color: var(--text); }
+/* A switch about the one above it, folded away while that one is off. The
+   padding on the right leaves room for its focus ring. */
+.sub-switch { display: grid; grid-template-rows: 1fr; margin-right: -8px; transition: grid-template-rows .28s var(--ease), visibility .28s; }
+.sub-switch > div { min-height: 0; overflow: hidden; padding-right: 8px; }
+.sub-switch .switch { padding: 2px 0 6px 20px; border: 0; border-left: 2px solid var(--line-2); }
+.switch:has(input:not(:checked)) + .sub-switch { grid-template-rows: 0fr; visibility: hidden; }
 input[type="checkbox"][role="switch"] {
   width: 58px; height: 34px; border-radius: 0; border: 0;
   background: linear-gradient(var(--text-2) 0 0) 5px 50% / 24px 24px no-repeat, var(--surface-3);
   transition: background-position .2s var(--ease), background-color .2s;
 }
+input[role="switch"]:focus-visible { outline-offset: 3px; }
 input[type="checkbox"][role="switch"]:checked { background: linear-gradient(var(--on-orange) 0 0) calc(100% - 5px) 50% / 24px 24px no-repeat, var(--orange); }
 .picks .chip .icon { display: none; margin-left: -3px; }
 .picks .chip input:checked + span .icon { display: block; }

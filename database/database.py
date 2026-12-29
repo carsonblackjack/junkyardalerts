@@ -124,6 +124,7 @@ def initialize_database():
         ("preferred_yards", "TEXT NOT NULL DEFAULT ''"),
         ("matches_sent_through", "INTEGER"),  # see ALERT_MARKERS
         ("finds_sent_through", "INTEGER"),
+        ("summary_lists_cars", "INTEGER NOT NULL DEFAULT 0"),  # every new car in the daily summary, not just how many
     ]
     for column, definition in user_columns:
         _add_column(cursor, "users", column, definition)
@@ -372,13 +373,22 @@ def move_alert_marker(user_id, kind, from_id, to_id):
 def get_vehicles_since(vehicle_id):
     """Everything still in the yards that was found after this vehicle:
     [{"id", "year", "make", "model", "row", "yard", "date_found"}, ...]."""
+    return _get_vehicles("id > ?", vehicle_id)
+
+
+def get_vehicles_found_since(day):
+    """The same, for everything found on or after this date (YYYY-MM-DD)."""
+    return _get_vehicles("date_found >= ?", day)
+
+
+def _get_vehicles(where, value):
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute(_q("""
+    cursor.execute(_q(f"""
         SELECT id, year, make, model, row_location, yard, date_found
-        FROM vehicles WHERE id > ? ORDER BY make, model, year, id
-    """), (vehicle_id,))
+        FROM vehicles WHERE {where} ORDER BY make, model, year, id
+    """), (value,))
     vehicles = [
         dict(zip(("id", "year", "make", "model", "row", "yard", "date_found"), row))
         for row in cursor.fetchall()
@@ -387,20 +397,6 @@ def get_vehicles_since(vehicle_id):
     conn.close()
 
     return vehicles
-
-
-def count_vehicles_found_since(day):
-    """How many vehicles still in the yards were found on or after this date
-    (YYYY-MM-DD)."""
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute(_q("SELECT COUNT(*) FROM vehicles WHERE date_found >= ?"), (day,))
-    count = cursor.fetchone()[0]
-
-    conn.close()
-
-    return count
 
 
 def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
@@ -638,15 +634,15 @@ def get_user_by_email(email):
 
 def get_user_by_id(user_id):
     """Return (id, email, notify_daily_summary, notify_recently_found,
-    notify_watchlist_matches, first_name, preferred_yards) for this user
-    id, or None. preferred_yards is a comma-separated string of yard
-    names, or '' meaning "every yard"."""
+    notify_watchlist_matches, first_name, preferred_yards,
+    summary_lists_cars) for this user id, or None. preferred_yards is a
+    comma-separated string of yard names, or '' meaning "every yard"."""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q("""
         SELECT id, email, notify_daily_summary, notify_recently_found,
-               notify_watchlist_matches, first_name, preferred_yards
+               notify_watchlist_matches, first_name, preferred_yards, summary_lists_cars
         FROM users WHERE id = ?
     """), (user_id,))
     user = cursor.fetchone()
@@ -685,16 +681,16 @@ def update_preferred_yards(user_id, yards):
     conn.close()
 
 
-def update_notification_preferences(user_id, daily_summary, recently_found, watchlist_matches):
+def update_notification_preferences(user_id, daily_summary, recently_found, watchlist_matches, summary_lists_cars):
     """Update a user's email notification preferences."""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q("""
         UPDATE users
-        SET notify_daily_summary = ?, notify_recently_found = ?, notify_watchlist_matches = ?
+        SET notify_daily_summary = ?, notify_recently_found = ?, notify_watchlist_matches = ?, summary_lists_cars = ?
         WHERE id = ?
-    """), (int(daily_summary), int(recently_found), int(watchlist_matches), user_id))
+    """), (int(daily_summary), int(recently_found), int(watchlist_matches), int(summary_lists_cars), user_id))
 
     conn.commit()
     conn.close()
@@ -787,7 +783,7 @@ def get_users_for_notifications():
 
     columns = (
         "id", "email", "notify_daily_summary", "notify_recently_found", "notify_watchlist_matches",
-        "unsubscribe_token", "preferred_yards", "matches_sent_through", "finds_sent_through",
+        "unsubscribe_token", "preferred_yards", "matches_sent_through", "finds_sent_through", "summary_lists_cars",
     )
     cursor.execute(f"SELECT {', '.join(columns)} FROM users ORDER BY id")
     users = [dict(zip(columns, row)) for row in cursor.fetchall()]
