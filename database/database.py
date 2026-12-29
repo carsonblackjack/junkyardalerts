@@ -9,12 +9,9 @@ from werkzeug.security import generate_password_hash
 
 DB_NAME = "inventory.db"
 
-# The site owner's account always gets super-admin access (analytics +
-# granting admin to others), and a standing master admin account exists
-# for testing and for handing out admin access without using a personal
-# login. Both checks below are safe to run on every startup - they only
-# act the first time.
-OWNER_EMAIL = os.getenv("OWNER_EMAIL")
+# A standing master admin account, for testing and for handing out admin
+# access without using a personal login. The site owner's own account is
+# named by the OWNER_EMAIL setting instead (see initialize_database).
 MASTER_ADMIN_EMAIL = "master@yard-watch.com"
 
 # "Spotted" checkmarks on the Explore tab stop counting as checked after
@@ -284,8 +281,15 @@ def initialize_database():
         )
     """)
 
-    cursor.execute(_q("UPDATE users SET is_super_admin = 1 WHERE email = ?"), (OWNER_EMAIL,))
+    # The owner always gets super-admin access (analytics, and granting admin
+    # to others). Their address is a setting on the server, never in the code.
+    # The database remembers it, so an owner who already has access keeps it
+    # even while the setting is blank.
+    owner_email = os.getenv("OWNER_EMAIL", "").strip().lower()
+    if owner_email:
+        cursor.execute(_q("UPDATE users SET is_super_admin = 1 WHERE email = ? AND is_super_admin = 0"), (owner_email,))
 
+    # Only made the first time.
     cursor.execute(_q("SELECT id FROM users WHERE email = ?"), (MASTER_ADMIN_EMAIL,))
     if cursor.fetchone() is None:
         master_password = secrets.token_urlsafe(18)
