@@ -3,6 +3,7 @@
 Every email is the same page: the yard at dusk, a headline, whatever that
 email has to say, and one orange button. Mail apps only follow old-fashioned
 HTML, so it's all tables, with the styles written out on every tag."""
+from collections import Counter
 from html import escape
 from itertools import groupby
 
@@ -12,7 +13,9 @@ from notifications.notifier import WEBSITE_URL
 
 # The most cars one email lists. Gmail cuts off anything over about 100 KB,
 # and the unsubscribe link is at the bottom.
-MAX_CARS_LISTED = 50
+MAX_CARS_LISTED = 500
+# The most matches that each get a big row plate. A longer list gets short lines.
+MAX_BIG_PLATES = 20
 
 # The site's colors in bright mode (see web/static/site/base.css). Orange
 # always means "yours": a match, or your next step.
@@ -82,6 +85,11 @@ def _email(heading, body="", button=None, below_button="", lit=(), preview="", w
 @font-face {{ font-family: Archivo; src: url('{WEBSITE_URL}/static/fonts/archivo-var.woff2') format('woff2'); font-weight: 100 900; }}
 </style>
 <style>
+.list {{ border-spacing: 0 5px; }}
+.row {{ width: 70px; height: 34px; padding: 0; text-align: center; white-space: nowrap; font-family: {DISPLAY}; font-size: 19px; font-weight: 800; background-image: linear-gradient(225deg, {PAPER} 5px, transparent 5.5px); }}
+.car {{ padding: 5px 0 5px 14px; }}
+</style>
+<style>
 @media (prefers-color-scheme: dark) {{
   .bg {{ background-color: {INK} !important; }}
   .t1 {{ color: #ECE8E1 !important; }}
@@ -126,42 +134,58 @@ def _because(setting):
 
 def _walking_order(vehicle):
     """Yard by yard, then row 2 before row 12."""
-    return vehicle["yard"], row_order(vehicle["row"])
+    return vehicle["yard"], row_order(vehicle["row"]), not vehicle["mine"]
 
 
 def _models(vehicles):
-    return [(vehicle["make"], vehicle["model"], 1) for vehicle in vehicles]
+    """The reader's cars, for the picture."""
+    return [(vehicle["make"], vehicle["model"], 1) for vehicle in vehicles if vehicle["mine"]]
 
 
-def _plate(row, mine):
-    """The row number on its yard-sign plate, orange when the car is yours."""
-    row = str(row or "?")
-    color, mark, shade = (ORANGE, INK, "cut") if mine else (GRAY, TEXT, "gray")
-    size = 28 if len(row) <= 4 else 18
-    return f"""\
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="{shade}" align="center" width="60" height="56" bgcolor="{color}" style="width:60px; height:56px; {_cut_corner(color, 7)} color:{mark};">
-<span style="display:block; font-family:{BODY}; font-size:11px; line-height:1; font-weight:600;">Row</span><span style="display:block; padding-top:3px; font-family:{DISPLAY}; font-size:{size}px; line-height:1; font-weight:800;">{escape(row)}</span>
-</td></tr></table>"""
+def _name(vehicle):
+    return f"{vehicle['year']} {car_name(vehicle['make'], vehicle['model'])}"
 
 
-def _car_line(vehicle, mine, show_yard):
-    # The text comes from the yards' websites, so it can't be trusted as HTML.
-    name = escape(f"{vehicle['year']} {car_name(vehicle['make'], vehicle['model'])}")
-    yard = f'<br><span class="t2" style="font-size:16px; font-weight:400; color:{TEXT_2};">{escape(vehicle["yard"])}</span>' if show_yard else ""
-    return f"""
-<tr><td class="line" width="60" style="padding:12px 16px 12px 0; border-top:1px solid {GRAY};">{_plate(vehicle["row"], mine)}</td>
-<td class="t1 line" style="padding:12px 0; border-top:1px solid {GRAY}; font-family:{BODY}; font-size:18px; line-height:1.35; font-weight:700; color:{TEXT};">{name}{yard}</td></tr>"""
+def _big_plates(vehicles):
+    """A few matches, each with its row number on a big yard-sign plate."""
+    rows = ""
+    for vehicle in vehicles:
+        row = str(vehicle["row"] or "?")
+        # The text comes from the yards' websites, so it can't be trusted as HTML.
+        rows += f"""
+<tr><td class="line" width="60" style="padding:12px 16px 12px 0; border-top:1px solid {GRAY};">\
+<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="cut" align="center" width="60" height="56" bgcolor="{ORANGE}" style="width:60px; height:56px; {_cut_corner(ORANGE, 7)} color:{INK};">
+<span style="display:block; font-family:{BODY}; font-size:11px; line-height:1; font-weight:600;">Row</span><span style="display:block; padding-top:3px; font-family:{DISPLAY}; font-size:{28 if len(row) <= 4 else 18}px; line-height:1; font-weight:800;">{escape(row)}</span>
+</td></tr></table></td>
+<td class="t1 line" style="padding:12px 0; border-top:1px solid {GRAY}; font-family:{BODY}; font-size:18px; line-height:1.35; font-weight:700; color:{TEXT};">{escape(_name(vehicle))}<br><span class="t2" style="font-size:16px; font-weight:400; color:{TEXT_2};">{escape(vehicle["yard"])}</span></td></tr>"""
+    return _table(rows)
 
 
-def _and_more(vehicles):
+def _long_list(vehicles, above=4):
+    """Every car, yard by yard, in the order you'd walk the rows. Cars in the
+    same row share a plate, and the reader's own get an orange one. There can
+    be hundreds, so each line is as little HTML as will do, and the styling
+    is up top. A mail app that skips it still shows plain plates and names."""
+    in_yard = Counter(vehicle["yard"] for vehicle in vehicles)
+    rows = ""
+    for yard, cars in groupby(vehicles[:MAX_CARS_LISTED], key=lambda vehicle: vehicle["yard"]):
+        rows += f"""
+<tr><td class="t1" style="padding:26px 0 5px; font-family:{BODY}; font-size:18px; line-height:1.35; font-weight:700; color:{TEXT};">{escape(yard)} <span class="t3" style="font-weight:400; color:{TEXT_3};">{in_yard[yard]:,} new</span></td></tr>
+<tr><td class="t1" style="font-family:{BODY}; font-size:17px; line-height:24px; color:{TEXT};"><table class="list" role="presentation" width="100%" cellpadding="5" cellspacing="5">"""
+        for (row, mine), sharing in groupby(cars, key=lambda vehicle: (vehicle["row"], vehicle["mine"])):
+            plate = f'class="cut row" bgcolor="{ORANGE}" style="color:{INK}"' if mine else f'class="gray row" bgcolor="{GRAY}"'
+            names = "<br>".join(escape(_name(vehicle)) for vehicle in sharing)
+            rows += f"""
+<tr><td {plate}>Row {escape(row or "?")}</td><td class="t1 car">{f"<b>{names}</b>" if mine else names}</td></tr>"""
+        rows += "</table></td></tr>"
     left = len(vehicles) - MAX_CARS_LISTED
-    return _text(f"And {left:,} more on YardWatch.") if left > 0 else ""
+    return _table(rows, above) + (_text(f"And {left:,} more on YardWatch.") if left > 0 else "")
 
 
 def cars_text(vehicles):
     """The list again, for the plain-text half of an email."""
     ordered = sorted(vehicles, key=_walking_order)
-    lines = [f"Row {v['row']}, {v['yard']}: {v['year']} {car_name(v['make'], v['model'])}" for v in ordered[:MAX_CARS_LISTED]]
+    lines = [f"Row {vehicle['row'] or '?'}, {vehicle['yard']}: {_name(vehicle)}" for vehicle in ordered[:MAX_CARS_LISTED]]
     if len(ordered) > MAX_CARS_LISTED:
         lines.append(f"...and {len(ordered) - MAX_CARS_LISTED:,} more on YardWatch.")
     return "\n".join(lines)
@@ -186,16 +210,21 @@ def _headline(title):
     return unsplit(title).replace(" just came in", " just&nbsp;came&nbsp;in") + "."
 
 
+def _new_by_yard(vehicles):
+    """"23 at Jalopy Jungle Boise, 13 at Trusty Pick-A-Part.", for the inbox."""
+    in_yard = Counter(vehicle["yard"] for vehicle in vehicles)
+    return escape(", ".join(f"{count:,} at {yard}" for yard, count in sorted(in_yard.items())) + ".")
+
+
 def render_watchlist_matches_html(vehicles):
     """The email people sign up for: a car on their watchlist came in."""
     ordered = sorted(vehicles, key=_walking_order)
     if len(vehicles) == 1:
         preview = f"Row {ordered[0]['row']} at {ordered[0]['yard']}."
     else:
-        preview = ", ".join(f"{v['year']} {car_name(v['make'], v['model'])} in row {v['row']}" for v in ordered[:3])
+        preview = ", ".join(f"{_name(vehicle)} in row {vehicle['row']}" for vehicle in ordered[:3])
     return _email(
-        _headline(matches_title(vehicles)),
-        _table("".join(_car_line(vehicle, mine=True, show_yard=True) for vehicle in ordered[:MAX_CARS_LISTED])) + _and_more(ordered),
+        _headline(matches_title(vehicles)), _big_plates(ordered) if len(ordered) <= MAX_BIG_PLATES else _long_list(ordered),
         ("See your watchlist", f"{WEBSITE_URL}/dashboard"),
         lit=_models(vehicles), preview=escape(preview), why=_because("Your matches"),
     )
@@ -204,19 +233,10 @@ def render_watchlist_matches_html(vehicles):
 def render_recently_found_html(vehicles):
     """Everything new, yard by yard. Each car says whether it's "mine", and
     those are the orange ones."""
-    ordered = sorted(vehicles, key=_walking_order)
-    counts = {yard: len(list(cars)) for yard, cars in groupby(ordered, key=lambda vehicle: vehicle["yard"])}
-    rows = ""
-    for yard, cars in groupby(ordered[:MAX_CARS_LISTED], key=lambda vehicle: vehicle["yard"]):
-        rows += f"""
-<tr><td class="t1" colspan="2" style="padding:26px 0 12px; font-family:{BODY}; font-size:18px; line-height:1.35; font-weight:700; color:{TEXT};">{escape(yard)} <span class="t3" style="font-weight:400; color:{TEXT_3};">{counts[yard]:,} new</span></td></tr>"""
-        rows += "".join(_car_line(car, car["mine"], show_yard=False) for car in cars)
     return _email(
-        _headline(finds_title(vehicles)), _table(rows, above=4) + _and_more(ordered),
+        _headline(finds_title(vehicles)), _long_list(sorted(vehicles, key=_walking_order)),
         ("See them on YardWatch", f"{WEBSITE_URL}/explore"),
-        lit=_models(vehicle for vehicle in vehicles if vehicle["mine"]),
-        preview=escape(", ".join(f"{count:,} at {yard}" for yard, count in counts.items()) + "."),
-        why=_because("Every new car"),
+        lit=_models(vehicles), preview=_new_by_yard(vehicles), why=_because("Every new car"),
     )
 
 
@@ -227,12 +247,22 @@ def _yard_counts(counts):
 <td class="t1 line" align="right" style="padding:11px 0; border-top:1px solid {GRAY}; font-family:{DISPLAY}; font-size:26px; line-height:1; font-weight:800; color:{TEXT};">{count:,}</td></tr>""" for yard, count in counts))
 
 
-def render_daily_summary_html(counts_by_yard, title, listed):
-    """Once a day: what's new, and how many cars each yard has."""
+def render_daily_summary_html(counts_by_yard, title, listed, new=None):
+    """Once a day: how many cars came in, and how many each yard has. new is
+    all of them, for people who have "List the new cars" on, or None."""
     checked = f"We checked {count_of(listed, 'car')} this morning. Here’s how many each yard has."
+    body, below_button = _text(checked) + _yard_counts(sorted(counts_by_yard)), ""
+    if new:
+        body += _text("And here’s the new one." if len(new) == 1 else "And here are the new ones.", above=30)
+        body += _long_list(sorted(new, key=_walking_order), above=0)
+    elif new is None:
+        below_button = _text(
+            f'Want every new car listed right here? <a class="t3" href="{WEBSITE_URL}/settings#emails" style="color:{TEXT_3};">Turn that on in Settings</a>.',
+            size=15, color=TEXT_3, shade="t3",
+        )
     return _email(
-        f"{title}.", _text(checked) + _yard_counts(sorted(counts_by_yard)),
-        ("Browse the yards", f"{WEBSITE_URL}/explore"), preview=checked, why=_because("Daily summary"),
+        f"{title}.", body, ("Browse the yards", f"{WEBSITE_URL}/explore"), below_button=below_button,
+        lit=_models(new or []), preview=_new_by_yard(new) if new else checked, why=_because("Daily summary"),
     )
 
 

@@ -7,10 +7,10 @@ from car_names import count_of
 from database.database import (
     ALERT_MARKERS,
     SPOTTED_EXPIRY_DAYS,
-    count_vehicles_found_since,
     delete_expired_spotted,
     get_inventory_counts_by_yard,
     get_users_for_notifications,
+    get_vehicles_found_since,
     get_vehicles_since,
     get_watchlist,
     initialize_database,
@@ -67,6 +67,13 @@ def vehicle_matches_watchlist_item(vehicle, make, model, year_from, year_to):
     if year_to and vehicle["year"] > year_to:
         return False
     return True
+
+
+def mark_mine(vehicles, user_id):
+    """The same vehicles, each saying whether it's "mine": one this person
+    is watching for."""
+    watchlist = get_watchlist(user_id)
+    return [{**vehicle, "mine": any(vehicle_matches_watchlist_item(vehicle, *watch[1:]) for watch in watchlist)} for vehicle in vehicles]
 
 
 def search_make(scraper, make):
@@ -162,8 +169,7 @@ def send_alerts():
                 yards = user["preferred_yards"]
                 found = [v for v in vehicles if v["id"] > marker and (not yards or v["yard"] in yards)]
             if found:
-                watchlist = get_watchlist(user["id"])
-                found = [{**v, "mine": any(vehicle_matches_watchlist_item(v, *watch[1:]) for watch in watchlist)} for v in found]
+                found = mark_mine(found, user["id"])
             if kind == "matches":
                 found = [v for v in found if v["mine"]]
 
@@ -182,17 +188,22 @@ def send_alerts():
 
 
 def send_daily_summary(listed):
-    """The once-a-day email about the yards as a whole. Returns (sent, failed)."""
+    """The once-a-day email about the yards as a whole, with every new car in
+    it for people who want them listed. Returns (sent, failed)."""
     counts_by_yard = get_inventory_counts_by_yard()
-    found = count_vehicles_found_since(str(today() - timedelta(days=1)))
-    title = f"{count_of(found, 'new car')} since yesterday" if found else "No new cars since yesterday"
+    found = get_vehicles_found_since(str(today() - timedelta(days=1)))
+    title = f"{count_of(len(found), 'new car')} since yesterday" if found else "No new cars since yesterday"
     body = f"{title}. We checked {count_of(listed, 'car')} this morning.\n\n" + "\n".join(f"{yard}: {count:,}" for yard, count in sorted(counts_by_yard))
-    html_body = render_daily_summary_html(counts_by_yard, title, listed)
 
-    results = [
-        try_email(user["email"], title, body, unsubscribe_link(user["unsubscribe_token"]), html_body=html_body)
-        for user in get_users_for_notifications() if user["notify_daily_summary"]
-    ]
+    results = []
+    for user in get_users_for_notifications():
+        if not user["notify_daily_summary"]:
+            continue
+        new = mark_mine(found, user["id"]) if user["summary_lists_cars"] else None
+        results.append(try_email(
+            user["email"], title, f"{body}\n\n{cars_text(new)}" if new else body, unsubscribe_link(user["unsubscribe_token"]),
+            html_body=render_daily_summary_html(counts_by_yard, title, listed, new),
+        ))
     return results.count(True), results.count(False)
 
 

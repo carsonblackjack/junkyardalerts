@@ -194,15 +194,36 @@ class AlertTests(SiteTest):
         self.assertEqual(stats["problems"], [])
         self.assertEqual(db.get_inventory_counts_by_yard(), [(BOISE, 20)])
 
+    def test_every_car_is_listed(self):
+        browser = self.sign_up()
+        browser.post("/watchlist/add", data={"make": "SUBARU"})
+        self.turn_on(browser, "watchlist_matches", "recently_found", "daily_summary", summary_lists_cars="on")
+        self.check(
+            send_summary=True, boise=FakeYard(cars=[car(f"2004 SUBARU MODEL{number}") for number in range(60)]),
+            nampa=FakeYard(cars=[car(f"1999 HONDA MODEL{number}", row=str(number)) for number in range(60)]),
+        )
+        matches, finds, summary = (email for email in self.emails if email["to"] == "dana@example.com")
+        self.assertEqual(
+            [email["subject"] for email in (matches, finds, summary)],
+            ["60 cars on your watchlist just came in", "120 new cars just came in", "120 new cars since yesterday"],
+        )
+        for email, listed in ((matches, 60), (finds, 120), (summary, 120)):
+            for half in ("text", "html"):
+                with self.subTest(email["subject"], half=half):
+                    self.assertEqual(len(set(re.findall(r"(?:2004 Subaru|1999 Honda) MODEL\d+", email[half]))), listed)
+                    self.assertFalse("more on YardWatch" in email[half])
+
     def test_a_long_list_stays_short_enough_for_gmail(self):
-        self.turn_on(self.sign_up(), "recently_found")
-        self.check(boise=FakeYard(cars=[car("2004 SUBARU <b>OUTBACK</b>", row=str(row)) for row in range(500)]))
+        browser = self.sign_up()
+        browser.post("/watchlist/add", data={"make": "SUBARU"})
+        self.turn_on(browser, "recently_found")
+        self.check(boise=FakeYard(cars=[car("2004 SUBARU <b>OUTBACK</b> 3.0 R", row=str(1000 + row)) for row in range(600)]))
         email = next(email for email in self.emails if email["to"] == "dana@example.com")
-        self.assertEqual(email["subject"], "500 new cars just came in")
-        self.assertIn("And 450 more on YardWatch.", email["html"])
-        self.assertIn("/unsubscribe/", email["html"])
-        self.assertLess(len(email["html"]), 80_000)
-        self.assertNotIn("<b>", email["html"].lower())  # what a yard's site says is text, never HTML
+        self.assertEqual(email["subject"], "600 new cars just came in")
+        self.assertTrue("And 100 more on YardWatch." in email["html"])
+        self.assertTrue("/unsubscribe/" in email["html"])
+        self.assertLess(len(email["html"]), 100_000)
+        self.assertFalse("<b>outback" in email["html"].lower())  # what a yard's site says is text, never HTML
 
     def test_your_matches_stand_out_in_the_list_of_new_cars(self):
         browser = self.sign_up()
@@ -213,8 +234,9 @@ class AlertTests(SiteTest):
         self.assertEqual(matches["subject"], "2 Subaru Outbacks just came in")
         self.assertNotIn("Civic", matches["html"])
         self.assertEqual(finds["subject"], "3 new cars just came in")
-        for email in (matches, finds):  # two orange plates, and two cars lit up in the picture
-            self.assertEqual(email["html"].count('class="cut" align="center" width="60"'), 2)
+        self.assertEqual(matches["html"].count('class="cut" align="center" width="60"'), 2)
+        self.assertEqual((finds["html"].count('class="cut row"'), finds["html"].count('class="gray row"')), (2, 1))
+        for email in (matches, finds):  # both have those two lit up in the picture
             self.assertIn("/static/email/wagon-2.jpg", email["html"])
             self.assertIn("Unsubscribe from everything", email["html"])
 
@@ -234,6 +256,20 @@ class AlertTests(SiteTest):
         self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK"))
         self.assertIn("We checked 1 car this morning.", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), ["1 new car since yesterday"])
+
+    def test_the_daily_summary_lists_the_cars_only_if_asked(self):
+        browser = self.sign_up()
+        cars = {"boise": FakeYard("2004 SUBARU OUTBACK"), "nampa": FakeYard("1999 HONDA CIVIC", "2001 FORD F-150")}
+        for setting, listed in (({}, False), ({"summary_lists_cars": "on"}, True), ({}, False)):
+            # The summary covers every yard, whichever ones they picked.
+            self.turn_on(browser, "daily_summary", preferred_yards=NAMPA, **setting)
+            self.assertEqual("checked" in browser.get("/settings").text.split('name="summary_lists_cars"')[1][:10], listed)
+            self.check(send_summary=True, **cars)
+            email, = (email for email in self.emails if email["to"] == "dana@example.com")
+            self.assertEqual(self.sent_to("dana@example.com"), ["3 new cars since yesterday"])
+            for name in ("2004 Subaru Outback", "1999 Honda Civic", "2001 Ford F-150"):
+                self.assertEqual((name in email["html"], name in email["text"]), (listed, listed))
+            self.assertEqual("Turn that on in Settings" in email["html"], not listed)
 
     def test_the_weekly_email_knows_who_visited(self):
         browser = self.sign_up()

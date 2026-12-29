@@ -657,6 +657,7 @@ def settings():
             daily_summary="notify_daily_summary" in request.form,
             recently_found="notify_recently_found" in request.form,
             watchlist_matches="notify_watchlist_matches" in request.form,
+            summary_lists_cars="summary_lists_cars" in request.form,
         )
         update_preferred_yards(user_id, request.form.getlist("preferred_yards"))
         if request.headers.get("Accept") == "application/json":  # saved as they go, without leaving the page
@@ -673,6 +674,7 @@ def settings():
         notify_daily_summary=bool(user[2]),
         notify_recently_found=bool(user[3]),
         notify_watchlist_matches=bool(user[4]),
+        summary_lists_cars=bool(user[7]),
         all_yards=get_distinct_yards(),
         preferred_yards=preferred_yards,
     )
