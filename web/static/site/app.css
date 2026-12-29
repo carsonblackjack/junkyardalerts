@@ -299,6 +299,7 @@
 /* Every car in this row is checked off. */
 .stop:not(:has(.tick:not([hidden]) input:not(:checked))) { --tall: 60px; }
 .stop:not(:has(.tick:not([hidden]) input:not(:checked))) > .plate { --fill: var(--surface-3); --mark: var(--text-2); font-size: 2rem; --cut: 11px; }
+.stop:not(:has(.tick:not([hidden]) input:not(:checked))) > .plate small { opacity: 1; }
 .walk-list + .hint { padding-top: 16px; border-top: 1px solid var(--line); }
 .stop.here { animation: here 1.4s ease-out; }
 @keyframes here { 0%, 40% { background: var(--surface-2); box-shadow: 0 0 0 10px var(--surface-2); } }

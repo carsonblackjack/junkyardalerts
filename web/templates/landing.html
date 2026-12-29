@@ -58,7 +58,7 @@
 
     <div class="step">
       <h3>You get the row</h3>
-      <p>The email says what it is, which yard it’s in, and the row it’s sitting in. Bring your tools and walk straight to it.</p>
+      <p>The email says what it is, which yard it’s in, and the row it’s sitting in. After a few? Your walk list puts them in row order, so you only walk the yard once.</p>
       {% set example = (yards|map(attribute="recent")|select|first|default([]))|first %}
       <div class="demo demo-mail">
         <div class="mail-head"><svg viewBox="0 0 339 202" aria-hidden="true"><use href="#yw-car"></use></svg><span><b>YardWatch</b>A car you’re watching for just showed up</span></div>
