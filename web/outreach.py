@@ -30,7 +30,7 @@ _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
 def year_label(year_from, year_to):
     if year_from and year_to:
-        return year_from if year_from == year_to else f"{year_from}-{year_to}"
+        return year_from if year_from == year_to else f"{year_from}–{year_to}"
     if year_from:
         return f"{year_from} and newer"
     if year_to:
@@ -39,14 +39,14 @@ def year_label(year_from, year_to):
 
 
 def describe_search(make, model, year_from, year_to, count):
-    """"7 Honda Civics (2005-2006)", used in the subject and body."""
+    """"7 Honda Civics (2005–2006)", used in the subject and body."""
     years = year_label(year_from, year_to)
-    text = f"{count} {vehicle_noun(make, model, count)}"
+    text = f"{count:,} {vehicle_noun(make, model, count)}"
     return f"{text} ({years})" if years else text
 
 
 def watch_label(make, model, year_from, year_to):
-    """"2005-2006 Honda Civic", for the banner on the sign-up page."""
+    """"2005–2006 Honda Civic", for the banner on the sign-up page."""
     years = year_label(year_from, year_to)
     return f"{years} {car_name(make, model)}".strip()
 

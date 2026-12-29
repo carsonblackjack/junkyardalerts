@@ -83,7 +83,7 @@ h3 { font-size: 1.375rem; }
 p { margin: 0; text-wrap: pretty; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 legend { padding: 0; }
-time, .num { font-variant-numeric: tabular-nums; }
+time { font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
 [data-theme="bright"] :focus-visible { outline-color: var(--ink); }
 ::selection { background: var(--orange); color: var(--ink); }
