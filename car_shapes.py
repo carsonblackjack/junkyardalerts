@@ -75,6 +75,7 @@ _ONE_MAKE = {
     "LINCOLN": {"crossover": "MKC MKT MKX", "coupe": "MARKVII MARKVIII"},
     "MAZDA": {"pickup": "B", "crossover": "CX", "minivan": "5", "hatch": "2"},
     "MERCEDES-BENZ": {"suv": "G GL GLS ML M", "crossover": "GLA GLB GLC GLE GLK R", "coupe": "CL CLK SL SLC SLK", "fullsize": "S"},
+    "MG": {"coupe": "MGA MGB MGC B GT MIDGET"},
     "NISSAN": {"pickup": "720", "coupe": "NX", "hatch": "PULSAR"},
     "OLDSMOBILE": {"fullsize": "88 98"},
     "PONTIAC": {"minivan": "TRANSSPORT"},
