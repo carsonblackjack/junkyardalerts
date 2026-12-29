@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import logo, flashes %}
+{% block body %}
+<header class="top">
+  <div class="wrap">
+    {{ logo() }}
+    <nav aria-label="Main">
+      {% block nav_links %}{% endblock %}
+      <a href="{{ url_for('routes.login') }}">Log in</a>
+      <a class="btn main small" href="{{ url_for('routes.register') }}">Join the beta</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  {% block content %}{% endblock %}
+</main>
+{% include "_footer.html" %}
+{% endblock %}

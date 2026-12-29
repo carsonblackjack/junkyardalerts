@@ -1,0 +1,231 @@
+/* Signed-in pages. Shared pieces live in base.css. */
+
+/* ---- Frame ---- */
+.app { --tabs: 0px; }
+.appbar { background: var(--bg); border-bottom: 1px solid var(--line); }
+.appbar .wrap { display: flex; align-items: center; gap: clamp(20px, 3vw, 44px); min-height: 72px; }
+.appbar .links { display: flex; align-self: stretch; gap: clamp(2px, .8vw, 10px); }
+.appbar .links .icon { display: none; }
+.appbar .links a { position: relative; display: flex; align-items: center; padding: 0 12px; color: var(--text-2); font-weight: 550; text-decoration: none; }
+.appbar .links a:hover { color: var(--text); }
+.appbar .links a[aria-current] { color: var(--text); font-weight: 650; }
+.appbar .links a[aria-current]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 4px; background: var(--orange); }
+.appbar .links a:focus-visible { outline-offset: -4px; }
+.tools { display: flex; gap: 4px; margin-left: auto; margin-right: -12px; }
+.tabs { display: none; }
+.app .foot { background: none; border-top: 1px solid var(--line); margin-top: 72px; }
+.app .foot p, .app .foot li a { color: var(--text-3); font-size: .9375rem; }
+.app .foot li a:hover { color: var(--text); }
+.flash-wrap { padding-top: 0; }
+.flash-wrap > .flashes { margin-top: 20px; }
+
+@media (max-width: 860px) {
+  .app { --tabs: calc(64px + env(safe-area-inset-bottom)); padding-bottom: var(--tabs); }
+  .appbar .links { display: none; }
+  .appbar .wrap { min-height: 60px; }
+  .tabs { position: fixed; inset: auto 0 0; z-index: 40; display: flex; height: var(--tabs); padding: 0 4px env(safe-area-inset-bottom); background: var(--bg); border-top: 1px solid var(--line); }
+  .tabs a { position: relative; flex: 1; display: grid; justify-items: center; align-content: center; gap: 3px; color: var(--text-3); font-size: .75rem; font-weight: 600; text-decoration: none; }
+  .tabs a .icon { width: 23px; height: 23px; }
+  .tabs a[aria-current] { color: var(--text); }
+  .tabs a[aria-current]::before { content: ""; position: absolute; top: -1px; left: 22%; right: 22%; height: 4px; background: var(--orange); }
+  .tabs a[aria-current] .icon { color: var(--hot); }
+  .tabs a:focus-visible { outline-offset: -4px; }
+  .app .foot { margin-top: 48px; }
+}
+
+/* ---- Page ---- */
+.page { padding-top: clamp(24px, 4vw, 48px); }
+.page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px clamp(32px, 6vw, 96px); align-items: end; margin-bottom: clamp(24px, 3vw, 36px); }
+.page-head h1 { font-size: clamp(2.875rem, 1.9rem + 3.6vw, 5rem); }
+.page-head .lede { margin-top: 12px; max-width: 46em; font-size: 1.0625rem; color: var(--text-2); }
+.app h2 { font-size: clamp(1.875rem, 1.5rem + 1vw, 2.375rem); }
+.search { position: relative; width: min(360px, 34vw); }
+.search input { min-height: 56px; padding: 0 60px 0 18px; }
+.search .btn { position: absolute; right: 4px; top: 4px; bottom: 4px; min-height: 0; width: 48px; padding: 0; --fill: transparent; }
+.search .btn:hover { --fill: var(--surface-3); }
+.search input::-webkit-search-cancel-button { display: none; }
+.hot { color: var(--hot); }
+.more-link { margin-top: 18px; }
+.more-link .icon, .watch-foot .icon { width: 17px; height: 17px; }
+.company { font-style: normal; color: var(--text-3); }
+@media (max-width: 860px) {
+  .page-head { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .search { width: 100%; }
+}
+
+/* ---- New matches: each one a sign you can read from across the yard ---- */
+.signs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.sign-card { display: grid; grid-template-columns: 112px minmax(0, 1fr); min-height: 112px; background: var(--surface); }
+.sign-card .plate { height: 100%; width: 100%; font-size: 3.875rem; --cut: 18px; align-content: center; gap: 0; }
+.sign-card .plate small { font-size: .9375rem; margin-bottom: -1px; }
+.sign-card .plate.long { font-size: 2.125rem; }
+.sign-card > div { display: grid; align-content: center; padding: 14px 18px; line-height: 1.4; color: var(--text-2); }
+.sign-card b { font-size: 1.125rem; font-weight: 700; line-height: 1.25; color: var(--text); margin-bottom: 3px; }
+
+/* ---- Two columns: what you're watching, and where it is ---- */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 56px; margin-top: clamp(40px, 5vw, 64px); }
+.page-head + .columns { margin-top: 0; }
+@media (min-width: 1080px) {
+  .columns:has(.watches) { grid-template-columns: minmax(0, 1fr) 372px; gap: 72px; align-items: start; }
+}
+.side { display: grid; gap: 52px; min-width: 0; }
+.side h2, .watches > h2 { margin-bottom: 18px; }
+.side.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 52px 72px; }
+
+/* ---- Watches ---- */
+.add .picker { grid-template-columns: 1.15fr 1.25fr .95fr .95fr auto; }
+.add .picker > .btn { padding-inline: 22px; font-size: 1.0625rem; }
+.add .pick select { padding-inline: 18px 34px; background-position-x: right 13px; }
+.add .pick label { left: 18px; }
+.add .tally { margin: 12px 0 0; }
+.note { margin-bottom: 16px; }
+.watch-list { margin-top: 28px; }
+.watch { padding: 24px 0 22px; border-top: 1px solid var(--line-2); }
+.watch-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.watch-head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.watch h3 { font-size: 1.875rem; }
+.watch-years { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.watch-actions { display: flex; margin-right: -12px; }
+.watch-actions .btn { font-size: .9375rem; }
+.watch-finds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; margin-top: 16px; }
+.watch-finds li { display: flex; gap: 12px; min-width: 0; line-height: 1.35; }
+.watch-finds li > span:last-child { display: grid; min-width: 0; font-size: .9375rem; color: var(--text-2); align-content: start; }
+.watch-finds .plate { height: 62px; }
+.watch-finds b { font-weight: 700; font-size: 1rem; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.watch-finds time { color: var(--text-3); }
+.watch-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 20px; margin-top: 10px; color: var(--text-2); }
+.watch-foot b { font-weight: 700; color: var(--text); }
+.watch-foot b.hot { color: var(--hot); }
+.watch-foot a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; text-decoration: none; }
+.watch-foot a:hover { text-decoration: underline; }
+.watch-none { margin-top: 10px; color: var(--text-3); }
+.watch-form { display: none; grid-template-columns: 1.5fr 1fr 1fr auto auto; gap: 12px; align-items: end; margin-top: 16px; padding: 18px; background: var(--surface-2); }
+.watch-form:target, .watch-form.open { display: grid; }
+.watch-form .btn { min-height: 50px; }
+
+/* ---- The yards, with how many are yours ---- */
+.side-yard { height: 168px; margin-bottom: 6px; }
+.yard-list li { border-top: 1px solid var(--line); }
+.yard-list li:first-child { border-top: 0; }
+.yard-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 16px; align-items: baseline; padding: 13px 0; color: var(--text-3); text-decoration: none; line-height: 1.4; }
+.yard-list a > span:first-child b { font-size: 1.0625rem; font-weight: 650; color: var(--text); margin-right: 8px; }
+.yard-list a:hover > span:first-child b { text-decoration: underline; text-decoration-color: var(--orange); text-decoration-thickness: 2px; }
+.yard-mine b { font: 800 1.5rem/1 var(--display); color: var(--hot); }
+.yard-mine { color: var(--text-2); font-size: .9375rem; }
+.yard-meta { grid-column: 1 / -1; font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.yard-meta.stale { color: var(--bad); }
+
+/* ---- Rows of cars ---- */
+.find { display: grid; grid-template: "plate car day" auto "plate yard day" auto / auto minmax(0, 1fr) auto; column-gap: 18px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.38; }
+.find .plate { grid-area: plate; }
+.find-car { grid-area: car; align-self: end; font-size: 1.0625rem; font-weight: 650; overflow-wrap: anywhere; }
+.find-yard { grid-area: yard; align-self: start; color: var(--text-2); }
+.find-day { grid-area: day; align-self: center; color: var(--text-2); white-space: nowrap; }
+.compact .find { column-gap: 14px; }
+.compact .find:first-child { border-top: 0; }
+.compact .find-car { font-size: 1rem; }
+.compact .find-yard, .compact .find-day { font-size: .9375rem; }
+.compact .company { display: none; }
+
+/* ---- First visit ---- */
+.start .picker { max-width: 1020px; }
+.start .yard { width: 100vw; height: clamp(240px, 30vw, 440px); margin: 12px 0 0 calc(50% - 50vw); }
+.block { max-width: 1020px; }
+.block h2 { margin-bottom: 18px; }
+
+@media (max-width: 860px) {
+  .watches .fold-button { width: 100%; min-height: 54px; }
+  .add { margin-top: 12px; }
+  .add .picker { grid-template-columns: 1fr 1fr; }
+  .watch-list { margin-top: 24px; }
+  .watch-finds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .watch-form { grid-template-columns: 1fr 1fr; }
+  .watch-form .field:first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .watch-actions .btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .watch-actions .btn { width: 44px; min-height: 44px; padding: 0; }
+  .signs { gap: 10px; }
+  .sign-card { grid-template-columns: 92px minmax(0, 1fr); min-height: 92px; }
+  .sign-card .plate { font-size: 3rem; --cut: 15px; }
+  .sign-card > div { padding-block: 10px; }
+}
+
+/* ---- Explore ---- */
+.explore .lede { max-width: 60em; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 20px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.chip { position: relative; display: inline-flex; cursor: pointer; text-decoration: none; }
+.chip input[type] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.chip span { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 16px; background: var(--surface-2); color: var(--text-2); font-weight: 600; white-space: nowrap; transition: background .15s, color .15s; }
+.chip .icon { width: 18px; height: 18px; }
+.chip:hover span { background: var(--surface-3); color: var(--text); }
+.chip input:checked + span { background: var(--text); color: var(--bg); }
+.chip input:focus-visible + span { outline: 2px solid var(--orange); outline-offset: 3px; }
+.chip.toggle input:checked + span { background: var(--orange); color: var(--on-orange); }
+.explore .picker { grid-column: 1 / -1; grid-template-columns: 1.15fr 1.3fr 1fr 1fr; }
+
+.results-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 30px; padding-bottom: 14px; }
+.results-count { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.results-count b { font: 800 2rem/1 var(--display); color: var(--text); margin-right: 2px; }
+.results-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.results-chips .chip span { min-height: 40px; padding: 0 10px 0 14px; font-size: .9375rem; }
+.results-chips .chip .icon { width: 15px; height: 15px; }
+.results-tools { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.sort { display: flex; align-items: center; gap: 12px; color: var(--text-3); white-space: nowrap; }
+.sort select { min-height: 44px; width: 204px; font-weight: 600; }
+.export { min-height: 44px; }
+.results { transition: opacity .15s; }
+.results[aria-busy="true"] { opacity: .45; }
+.explore .find { grid-template: "plate car yard day spot" auto / auto minmax(0, 1.1fr) minmax(0, 1fr) 118px auto; align-items: center; padding: 7px 0; }
+.explore .find > * { align-self: center; }
+.explore .find.seen .find-car { color: var(--text-3); font-weight: 550; }
+.spot { grid-area: spot; position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding-left: 12px; color: var(--text-3); font-size: .9375rem; cursor: pointer; }
+.spot:hover, .spot:has(input:checked) { color: var(--text); }
+.spot input[type="checkbox"]:checked { background-color: var(--text); border-color: var(--text); }
+[data-theme="bright"] .spot input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23F4F1EB' stroke-width='2.6'%3E%3Cpath d='M2.5 8.5l3.6 3.6 7.4-8'/%3E%3C/svg%3E"); }
+.yard-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: 12px; padding: 14px 0 10px; background: var(--bg); border-top: 3px solid var(--text); color: var(--text-3); }
+.yard-head:not(:first-child) { margin-top: 28px; }
+.yard-head + .find { border-top: 0; }
+
+.pager { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin-top: 32px; }
+.pager a, .pager > span { display: inline-grid; place-items: center; min-width: 46px; height: 46px; padding: 0 8px; color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; }
+.pager a { background: var(--surface-2); }
+.pager a:hover { background: var(--surface-3); color: var(--text); }
+.pager a[aria-current] { background: var(--text); color: var(--bg); }
+
+.empty { padding: clamp(32px, 6vw, 64px) clamp(20px, 5vw, 56px); background: var(--surface); }
+.empty h2 { font-size: clamp(2.25rem, 1.6rem + 2.4vw, 3.5rem); }
+.empty p { margin-top: 12px; color: var(--text-2); font-size: 1.0625rem; }
+.empty-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.empty-actions .btn { min-height: 50px; }
+
+.toast { position: fixed; left: 50%; bottom: calc(var(--tabs, 0px) + 20px); z-index: 60; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 14px 20px; background: var(--text); color: var(--bg); font-weight: 600; box-shadow: 0 16px 50px rgba(0, 0, 0, .5); }
+
+@media (max-width: 860px) {
+  .big-only { display: none; }
+  .explore .page-head { margin-bottom: 20px; }
+  .filters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .yard-chips { flex-wrap: nowrap; margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--gutter); }
+  .yard-chips::-webkit-scrollbar { display: none; }
+  .filter-more { display: flex; gap: 8px; }
+  .filter-more > * { flex: 1; }
+  .filter-more .chip span { flex: 1; justify-content: center; }
+  .filter-more .fold-button { min-height: 44px; font-size: 1rem; }
+  .explore .picker { grid-template-columns: 1fr 1fr; }
+  .results-head { margin-top: 20px; gap: 10px 12px; }
+  .results-chips { order: 3; flex: 1 1 100%; }
+  .results-chips:not(:has(*)) { display: none; }
+  .sort > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sort select { width: auto; max-width: 178px; }
+  .export { width: 44px; padding: 0; }
+  .export > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .explore .find { grid-template: "plate car car spot" auto "plate yard day spot" auto / auto auto minmax(0, 1fr) auto; column-gap: 14px; padding: 9px 0; }
+  .explore .find-car { align-self: end; }
+  .explore .find-yard, .explore .find-day { align-self: start; font-size: .9375rem; }
+  .explore .find-yard { margin-right: -4px; }
+  .explore .find-day { color: var(--text-3); }
+  .explore .company { display: none; }
+  .spot { flex-direction: column; gap: 4px; justify-content: center; font-size: .75rem; min-width: 56px; min-height: 58px; padding: 0; }
+  .spot input[type="checkbox"] { width: 28px; height: 28px; }
+}

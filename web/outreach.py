@@ -33,22 +33,43 @@ def display_make(make):
     return make.upper() if make.upper() in _ACRONYM_MAKES else make.title()
 
 
+# Models that don't follow the rule in display_model.
+_MODEL_NAMES = {
+    "4RUNNER": "4Runner", "LESABRE": "LeSabre", "DEVILLE": "DeVille", "TRAILBLAZER": "TrailBlazer",
+    "S-TYPE": "S-Type", "X-TYPE": "X-Type", "E-CLASS": "E-Class", "C-CLASS": "C-Class", "S-CLASS": "S-Class",
+    "I30": "i30", "I35": "i35", "XA": "xA", "XB": "xB", "XD": "xD", "TC": "tC", "IM": "iM", "IQ": "iQ",
+}
+# Short words that really are words, not initials.
+_SHORT_WORDS = {
+    "AM", "AIR", "BIG", "CAB", "CAR", "DEL", "EOS", "EXT", "FE", "FIT", "FOX", "ION", "KA", "MAX", "NEW", "RAM", "RED",
+    "RIO", "SKY", "SOL", "VAN", "VUE",
+}
+
+
 def display_model(model):
     """Models like "CR-V" or "F-150" or "SILVERADO 1500" look wrong when
-    naively title-cased, so only title-case words that are plain letters
-    and longer than three characters."""
+    naively title-cased, so only title-case real words: letters only, and
+    longer than three characters unless they're in the list above."""
     words = []
     for word in model.strip().split():
-        if word.isalpha() and len(word) > 3:
+        upper = word.upper()
+        if upper in _MODEL_NAMES:
+            words.append(_MODEL_NAMES[upper])
+        elif re.fullmatch(r"\d{3}[IDX]+", upper):  # BMW's 325i, 335d, 328xi
+            words.append(upper.lower())
+        elif word.isalpha() and (len(word) > 3 or upper in _SHORT_WORDS):
             words.append(word.title())
         else:
-            words.append(word.upper())
+            words.append(upper)
     return " ".join(words)
 
 
 def pluralize(noun):
     if noun.endswith(("s", "x", "z", "ch", "sh")):
         return noun + "es"
+    if noun.endswith("y") and noun[-2:-1] not in "aeiou":
+        # Names keep their y ("Legacys", "Galaxys"); ordinary words don't.
+        return noun + "s" if noun[:1].isupper() else noun[:-1] + "ies"
     return noun + "s"
 
 

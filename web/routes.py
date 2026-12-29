@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -11,6 +12,7 @@ from flask import Blueprint, Response, current_app, flash, jsonify, redirect, re
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.database import (
+    EXPLORE_SORTS,
     SPOTTED_EXPIRY_DAYS,
     add_prospect,
     add_watchlist_item,
@@ -31,7 +33,9 @@ from database.database import (
     get_explore_vehicle_count,
     get_explore_vehicles,
     get_inventory_counts_by_yard,
+    get_make_counts,
     get_matches_grouped,
+    get_model_year_counts,
     get_prospect_by_id,
     get_prospect_status,
     get_prospects,
@@ -79,6 +83,7 @@ from notifications.notifier import (
     render_password_reset_html,
     send_email,
 )
+from web import presenters
 from web.outreach import (
     AREAS,
     MAX_RECIPIENTS_PER_SEND,
@@ -108,27 +113,64 @@ def inject_invite_setting():
     return {"invite_required": REQUIRE_INVITE_CODE}
 
 
+CAR_FIELDS = ("make", "model", "year_from", "year_to")
+
+
 @routes.app_context_processor
 def inject_signup_context():
-    """When someone arrives from an outreach email, the sign-up page shows
-    which car will be added to their watchlist and fills in their email."""
+    """When someone picked a car before signing up (on the home page, a
+    shared link, or an outreach email), the sign-up and log-in pages show
+    that car and fill in the email if we know it."""
+    context = {"prefill_email": session.get("prefill_email", "")}
     watch = session.get("pending_watch")
-    label = watch_label(watch["make"], watch["model"], watch["year_from"], watch["year_to"]) if watch else ""
-    return {"prefill_email": session.get("prefill_email", ""), "pending_watch_label": label}
+    if watch and request.endpoint in ("routes.register", "routes.login"):
+        car = {key: watch[key] for key in CAR_FIELDS}
+        count = get_explore_vehicle_count(**car)
+        context["pending_watch"] = {
+            "count": count, "cars": presenters.cars_found(count, **car),
+            "text": presenters.watch_text(**car), "key": presenters.picture_key(**car),
+        }
+    return context
+
+
+def read_car(values):
+    """The car picked in a form or link, tidied up. Years the wrong way
+    around get swapped, since "2007 to 2003" can only mean one thing."""
+    car = {
+        "make": values.get("make", "").strip().upper()[:60],
+        "model": values.get("model", "").strip().upper()[:60],
+        "year_from": values.get("year_from", "").strip(),
+        "year_to": values.get("year_to", "").strip(),
+    }
+    for key in ("year_from", "year_to"):
+        if not re.fullmatch(r"\d{4}", car[key]):
+            car[key] = ""
+    if car["year_from"] and car["year_to"] and car["year_from"] > car["year_to"]:
+        car["year_from"], car["year_to"] = car["year_to"], car["year_from"]
+    return car
 
 
 def apply_pending_watch(user_id):
-    """Add the car from an outreach email's sign-up link to this user's
-    watchlist. Returns its label, or None if there was nothing pending."""
+    """Add the car someone picked before signing up or logging in to their
+    watchlist. Returns it as text, or None if there was nothing pending."""
     watch = session.pop("pending_watch", None)
     session.pop("prefill_email", None)
     if not watch:
         return None
-    add_watchlist_item(
-        user_id, watch["make"], watch["model"], datetime.now(timezone.utc).isoformat(),
-        watch["year_from"], watch["year_to"],
-    )
-    return watch_label(watch["make"], watch["model"], watch["year_from"], watch["year_to"])
+    car = [watch[key] for key in CAR_FIELDS]
+    add_watchlist_item(user_id, car[0], car[1], datetime.now(timezone.utc).isoformat(), car[2], car[3])
+    return presenters.watch_text(*car)
+
+
+def start_session(user):
+    """Log this user in on this browser."""
+    session.permanent = True
+    session["user_id"] = user[0]
+    session["user_email"] = user[1]
+    session["is_admin"] = bool(user[4])
+    session["first_name"] = user[8]
+    session["is_super_admin"] = bool(user[9])
+    log_login(user[0], datetime.now(timezone.utc).isoformat())
 
 # Every make either yard's website lets you search for, combined.
 ALL_MAKES = sorted(set(JALOPY_MAKES) | set(TRUSTY_MAKES))
@@ -138,12 +180,20 @@ def spotted_cutoff():
     return (datetime.now(timezone.utc) - timedelta(days=SPOTTED_EXPIRY_DAYS)).isoformat()
 
 
+def ask_to_log_in():
+    """Send someone to log in, and remember the page they wanted so they
+    land there afterwards."""
+    if request.method == "GET" and not request.path.startswith("/api/"):
+        session["after_login"] = request.full_path.rstrip("?")
+    return redirect(url_for("routes.login"))
+
+
 def login_required(view):
     """Redirect to the login page if no one is logged in."""
     @wraps(view)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
-            return redirect(url_for("routes.login"))
+            return ask_to_log_in()
         return view(*args, **kwargs)
     return wrapped
 
@@ -153,9 +203,9 @@ def admin_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
-            return redirect(url_for("routes.login"))
+            return ask_to_log_in()
         if not session.get("is_admin"):
-            flash("You don't have access to that page.")
+            flash("You don't have access to that page.", "error")
             return redirect(url_for("routes.dashboard"))
         return view(*args, **kwargs)
     return wrapped
@@ -167,30 +217,36 @@ def super_admin_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
-            return redirect(url_for("routes.login"))
+            return ask_to_log_in()
         if not session.get("is_super_admin"):
-            flash("You don't have access to that page.")
+            flash("You don't have access to that page.", "error")
             return redirect(url_for("routes.dashboard"))
         return view(*args, **kwargs)
     return wrapped
 
 
-# The public landing page shows each yard by city only (no yard brand
-# names). "key" ties a yard to its pin on the map; Caldwell has two yards.
+# The home page and the car counts are public, so their queries are kept in
+# memory for a little while instead of running for every visitor.
+_cache = {}
+
+
+def cached(key, seconds, load):
+    now = time.monotonic()
+    if key not in _cache or now - _cache[key][0] > seconds:
+        _cache[key] = (now, load())
+    return _cache[key][1]
+
+
+# The public home page shows each yard by city only (no yard brand names).
+# "key" ties a yard to its pin on the map; Caldwell has two yards.
 LANDING_YARD_PREFIX = "Jalopy Jungle "
 LANDING_EXTRA_YARDS = {"Trusty Pick-A-Part": ("Caldwell (Trusty)", "caldwell-2")}
-LANDING_CACHE_SECONDS = 60
-_landing_cache = {"at": 0.0, "yards": []}
 
 
 def get_landing_yards():
-    """[{key, city, count, recent: [{title, row, date}, ...]}, ...] for the
-    landing page's interactive map. Cached briefly since every anonymous
-    visitor hits this."""
-    now = time.monotonic()
-    if _landing_cache["yards"] and now - _landing_cache["at"] < LANDING_CACHE_SECONDS:
-        return _landing_cache["yards"]
-
+    """[{key, city, count, checked, recent: [{name, row, found}, ...]}, ...]
+    for the home page's map."""
+    sync_times = get_yard_sync_times()
     yards = []
     for yard, count in sorted(get_inventory_counts_by_yard()):
         if yard.startswith(LANDING_YARD_PREFIX):
@@ -201,13 +257,18 @@ def get_landing_yards():
         else:
             continue
         recent = [
-            {"title": f"{year} {make} {model}", "row": row, "date": date_found}
+            {"name": f"{year} {presenters.car_name(make, model)}", "row": row, "found": presenters.day_found(date_found)}
             for year, make, model, row, date_found in get_recent_vehicles_for_yard(yard, 3)
         ]
-        yards.append({"key": key, "city": city, "count": count, "recent": recent})
-
-    _landing_cache.update(at=now, yards=yards)
+        yards.append({"key": key, "city": city, "count": count, "checked": sync_times.get(yard), "recent": recent})
     return yards
+
+
+@routes.app_template_global()
+def vehicle_total():
+    """How many cars to draw in the yard picture: one for every vehicle in
+    inventory."""
+    return sum(yard["count"] for yard in cached("yards", 60, get_landing_yards))
 
 
 @routes.route("/")
@@ -215,22 +276,57 @@ def index():
     if "user_id" in session:
         return redirect(url_for("routes.dashboard"))
 
-    yards = get_landing_yards()
-
+    yards = cached("yards", 60, get_landing_yards)
     return render_template(
         "landing.html",
         total_vehicles=sum(yard["count"] for yard in yards),
         yard_count=len(yards),
         yards=yards,
-        current_year=datetime.now(timezone.utc).year,
+        last_checked=max((yard["checked"] for yard in yards if yard["checked"]), default=None),
+        make_counts=cached("makes", 300, get_make_counts),
+        makes=ALL_MAKES,
+        years=cached("years", 300, get_distinct_years),
     )
+
+
+@routes.route("/api/counts/<make>")
+def api_counts(make):
+    """{model: {year: how many}} for one make: the "49 in the yards right
+    now" next to each car picker. It's public, so it's counts only. Which
+    yard and row they're in stays behind sign-up."""
+    make = make.upper()
+    if make not in ALL_MAKES:
+        return jsonify({}), 404
+
+    def load():
+        models = {}
+        for model, year, count in get_model_year_counts(make):
+            models.setdefault(model, {})[year] = count
+        return models
+
+    response = jsonify(cached(f"counts {make}", 300, load))
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return response
+
+
+@routes.route("/start")
+def start():
+    """Where the home page's car picker goes: remember the car, then sign up
+    (or add it right away for someone who's already logged in)."""
+    car = read_car(request.args)
+    if car["make"] in ALL_MAKES:
+        session["pending_watch"] = car
+        if "user_id" in session:
+            flash(f"Watching for {apply_pending_watch(session['user_id'])}.", "success")
+
+    return redirect(url_for("routes.dashboard" if "user_id" in session else "routes.register"))
 
 
 @routes.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
         if not verify_turnstile(request.form.get("cf-turnstile-response"), request.remote_addr):
-            flash("Please complete the security check and try again.")
+            flash("Please complete the security check and try again.", "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         email = request.form["email"].strip().lower()
@@ -239,22 +335,22 @@ def register():
         invite_code = request.form.get("invite_code", "").strip().upper()
 
         if not email or not password:
-            flash("Email and password are required.")
+            flash("Email and password are required.", "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if "agree_to_terms" not in request.form:
-            flash("You need to agree to the Terms of Service and Privacy Policy to sign up.")
+            flash("You need to agree to the Terms of Service and Privacy Policy to sign up.", "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if REQUIRE_INVITE_CODE and not invite_code:
-            flash("An invite code is required to sign up during the beta.")
+            flash("An invite code is required to sign up during the beta.", "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         password_hash = generate_password_hash(password)
         user_id = create_user(email, password_hash, datetime.now(timezone.utc).isoformat(), first_name)
 
         if not user_id:
-            flash("An account with that email already exists.")
+            flash("An account with that email already exists. Log in instead?", "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if invite_code and not redeem_invite_code(invite_code, email, datetime.now(timezone.utc).isoformat()):
@@ -262,7 +358,7 @@ def register():
             message = "That invite code isn't valid or has already been used."
             if not REQUIRE_INVITE_CODE:
                 message += " Clear the box to sign up without one."
-            flash(message)
+            flash(message, "error")
             return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         if ALERT_EMAIL_TO:
@@ -278,12 +374,13 @@ def register():
         if share_code:
             bump_share_link(share_code, "signups")
         watch_added = apply_pending_watch(user_id)
+        start_session(get_user_by_email(email))
 
-        message = "Account created! Please log in."
         if watch_added:
-            message += f" Your {watch_added} watch will be on your watchlist when you do."
-        flash(message)
-        return redirect(url_for("routes.login"))
+            flash(f"You're in. We're watching for {watch_added}.", "success")
+        else:
+            flash("You're in. Tell us the first car to watch for.", "success")
+        return redirect(url_for("routes.dashboard"))
 
     return render_template("register.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
@@ -292,7 +389,7 @@ def register():
 def login():
     if request.method == "POST":
         if not verify_turnstile(request.form.get("cf-turnstile-response"), request.remote_addr):
-            flash("Please complete the security check and try again.")
+            flash("Please complete the security check and try again.", "error")
             return render_template("login.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         email = request.form["email"].strip().lower()
@@ -301,20 +398,16 @@ def login():
         user = get_user_by_email(email)
 
         if user is None or not check_password_hash(user[2], password):
-            flash("Incorrect email or password.")
+            flash("Incorrect email or password.", "error")
             return render_template("login.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
-        session.permanent = True
-        session["user_id"] = user[0]
-        session["user_email"] = user[1]
-        session["is_admin"] = bool(user[4])
-        session["first_name"] = user[8]
-        session["is_super_admin"] = bool(user[9])
+        start_session(user)
+        wanted_page = session.pop("after_login", None)
         watch_added = apply_pending_watch(user[0])
         if watch_added:
-            flash(f"Added {watch_added} to your watchlist.")
-        log_login(user[0], datetime.now(timezone.utc).isoformat())
-        return redirect(url_for("routes.dashboard"))
+            flash(f"Watching for {watch_added}.", "success")
+            return redirect(url_for("routes.dashboard"))
+        return redirect(wanted_page or url_for("routes.dashboard"))
 
     return render_template("login.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
@@ -326,7 +419,7 @@ RESET_TOKEN_LIFETIME = timedelta(hours=1)
 def forgot_password():
     if request.method == "POST":
         if not verify_turnstile(request.form.get("cf-turnstile-response"), request.remote_addr):
-            flash("Please complete the security check and try again.")
+            flash("Please complete the security check and try again.", "error")
             return render_template("forgot_password.html", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         email = request.form.get("email", "").strip().lower()
@@ -348,7 +441,7 @@ def forgot_password():
 
         # Same message whether or not the email matched an account, so this
         # can't be used to check which emails are registered.
-        flash("If that email is registered, we've sent a link to reset your password.")
+        flash("If that email is registered, we've sent a link to reset your password.", "success")
         return redirect(url_for("routes.login"))
 
     return render_template("forgot_password.html", turnstile_site_key=TURNSTILE_SITE_KEY)
@@ -361,22 +454,22 @@ def reset_password(token):
 
     if request.method == "POST":
         if not user_id:
-            flash("That reset link is invalid or has expired.")
+            flash("That reset link is invalid or has expired.", "error")
             return render_template("reset_password.html", valid=False)
 
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
 
         if not password or password != confirm_password:
-            flash("Passwords must match and can't be blank.")
+            flash("Passwords must match and can't be blank.", "error")
             return render_template("reset_password.html", valid=True)
 
         if not use_reset_token(token, datetime.now(timezone.utc).isoformat()):
-            flash("That reset link was already used.")
+            flash("That reset link was already used.", "error")
             return render_template("reset_password.html", valid=False)
 
         update_password_hash(user_id, generate_password_hash(password))
-        flash("Password updated. Please log in.")
+        flash("Password updated. Log in with the new one.", "success")
         return redirect(url_for("routes.login"))
 
     return render_template("reset_password.html", valid=bool(user_id))
@@ -385,6 +478,7 @@ def reset_password(token):
 @routes.route("/logout")
 def logout():
     session.clear()
+    flash("You're logged out. We'll keep checking the yards.", "success")
     return redirect(url_for("routes.login"))
 
 
@@ -421,34 +515,39 @@ def unsubscribe(token):
 @login_required
 def dashboard():
     user_id = session["user_id"]
-    watchlist = get_watchlist(user_id)
-    match_groups = get_matches_grouped(user_id)
-    counts_by_yard = get_inventory_counts_by_yard()
-    total_vehicles = sum(count for _, count in counts_by_yard)
-    recent_vehicles = get_recent_vehicles(20)
+    user = get_user_by_id(user_id)
+    if not user:  # deleted from another device
+        session.clear()
+        return redirect(url_for("routes.login"))
 
-    search_query = request.args.get("q", "").strip()
+    watches = presenters.build_watches(get_watchlist(user_id), get_matches_grouped(user_id))
+    matches = presenters.unique_matches(watches)
+    counts_by_yard = get_inventory_counts_by_yard()
+
+    search_query = request.args.get("q", "").strip()[:100]
+    search_results = None
     if search_query:
-        search_results = search_vehicles(search_query)
+        search_results = presenters.flag_mine(
+            [presenters.find(*row) for row in search_vehicles(search_query)], watches,
+        )
         log_search(search_query, datetime.now(timezone.utc).isoformat())
-    else:
-        search_results = None
 
     return render_template(
         "dashboard.html",
-        email=session.get("user_email"),
-        display_name=session.get("first_name") or session.get("user_email"),
-        watchlist=watchlist,
-        match_groups=match_groups,
+        first_name=session.get("first_name"),
+        watches=watches,
+        matches=matches,
+        new_matches=[match for match in matches if match["is_new"]],
+        yards=presenters.build_yards(counts_by_yard, get_yard_sync_times(), matches),
+        total_vehicles=sum(count for _, count in counts_by_yard),
+        recent=presenters.flag_mine([presenters.find(*row) for row in get_recent_vehicles(12)], watches),
         makes=ALL_MAKES,
         years=get_distinct_years(),
-        counts_by_yard=counts_by_yard,
-        total_vehicles=total_vehicles,
-        recent_vehicles=recent_vehicles,
-        is_admin=session.get("is_admin", False),
         search_query=search_query,
         search_results=search_results,
-        yard_sync_times=get_yard_sync_times(),
+        removed_watch=session.pop("removed_watch", None),
+        match_emails_on=bool(user[4]),
+        alert_yards=user[6].split(",") if user[6] else [],
     )
 
 
@@ -469,7 +568,7 @@ def settings():
             watchlist_matches="notify_watchlist_matches" in request.form,
         )
         update_preferred_yards(user_id, request.form.getlist("preferred_yards"))
-        flash("Preferences saved.")
+        flash("Settings saved.", "success")
         return redirect(url_for("routes.settings"))
 
     user = get_user_by_id(user_id)
@@ -495,12 +594,12 @@ def change_password():
     confirm_new_password = request.form.get("confirm_new_password", "")
 
     if not check_password_hash(user[2], current_password):
-        flash("Current password is incorrect.")
+        flash("Current password is incorrect.", "error")
     elif not new_password or new_password != confirm_new_password:
-        flash("New passwords must match and can't be blank.")
+        flash("New passwords must match and can't be blank.", "error")
     else:
         update_password_hash(user[0], generate_password_hash(new_password))
-        flash("Password updated.")
+        flash("Password updated.", "success")
 
     return redirect(url_for("routes.settings"))
 
@@ -509,12 +608,12 @@ def change_password():
 @login_required
 def account_delete():
     if session.get("is_super_admin"):
-        flash("Admin accounts can't be deleted this way - contact yardwatchadmin@gmail.com.")
+        flash("Admin accounts can't be deleted this way. Email yardwatchadmin@gmail.com.", "error")
         return redirect(url_for("routes.settings"))
 
     delete_user_account(session["user_id"])
     session.clear()
-    flash("Your account and all its data have been deleted.")
+    flash("Your account and all its data have been deleted.", "success")
     return redirect(url_for("routes.login"))
 
 
@@ -522,50 +621,60 @@ EXPLORE_PAGE_SIZE = 50
 
 
 def load_explore_page(user_id):
-    """Read the Explore filters and page number from the URL and fetch that
-    page of vehicles. Shared by the Explore page and its CSV export, so the
-    export is always exactly the page on screen."""
-    filters = {
-        "yard": request.args.get("yard", ""),
-        "make": request.args.get("make", "").strip().upper(),
-        "model": request.args.get("model", "").strip().upper(),
-        "year_from": request.args.get("year_from", "").strip(),
-        "year_to": request.args.get("year_to", "").strip(),
-    }
+    """Read the Explore filters, sort, and page number from the URL and
+    fetch that page of vehicles. Shared by the Explore page and its CSV
+    export, so the export is always exactly the page on screen."""
+    filters = {"yard": request.args.get("yard", ""), **read_car(request.args)}
+    watched = request.args.get("watched") == "1"
+    sort = request.args.get("sort", "")
+    sort = sort if sort in EXPLORE_SORTS else "newest"
 
-    total_count = get_explore_vehicle_count(**filters)
+    total_count = get_explore_vehicle_count(**filters, watched_by=user_id if watched else None)
     total_pages = max((total_count + EXPLORE_PAGE_SIZE - 1) // EXPLORE_PAGE_SIZE, 1)
     page = min(max(request.args.get("page", 1, type=int), 1), total_pages)
     offset = (page - 1) * EXPLORE_PAGE_SIZE
 
     vehicles = get_explore_vehicles(
-        user_id, spotted_cutoff(), **filters, limit=EXPLORE_PAGE_SIZE, offset=offset,
+        user_id, spotted_cutoff(), **filters, limit=EXPLORE_PAGE_SIZE, offset=offset, sort=sort, watched=watched,
     )
-    return filters, page, offset, total_count, total_pages, vehicles
+    return {
+        "filters": filters, "watched": watched, "sort": sort, "page": page, "total_pages": total_pages,
+        "total_count": total_count, "range_start": offset + 1 if total_count else 0,
+        "range_end": min(offset + EXPLORE_PAGE_SIZE, total_count), "vehicles": vehicles,
+    }
 
 
 @routes.route("/explore")
 @login_required
 def explore():
-    filters, page, offset, total_count, total_pages, vehicles = load_explore_page(session["user_id"])
+    results = load_explore_page(session["user_id"])
+    filters = results["filters"]
+    finds = []
+    for vehicle_id, year, make, model, row, yard, date_found, is_spotted, is_watched in results.pop("vehicles"):
+        finds.append({
+            **presenters.find(year, make, model, row, yard, date_found),
+            "id": vehicle_id, "spotted": bool(is_spotted), "mine": bool(is_watched),
+        })
 
+    watchlist = get_watchlist(session["user_id"])
+    # Everything that has to stay in the URL when one thing changes.
+    active = {
+        "watched": "1" if results["watched"] else "", **filters,
+        "sort": results["sort"] if results["sort"] != "newest" else "",
+    }
     return render_template(
         "explore.html",
-        email=session.get("user_email"),
-        vehicles=vehicles,
+        **results,
+        finds=finds,
+        active=active,
+        chips=presenters.filter_chips(active),
+        pages=presenters.page_numbers(results["page"], results["total_pages"]),
         yards=get_distinct_yards(),
         makes=ALL_MAKES,
+        models=get_distinct_models_for_make(filters["make"]) if filters["make"] else [],
         years=get_distinct_years(),
-        selected_yard=filters["yard"],
-        selected_make=filters["make"],
-        selected_model=filters["model"],
-        selected_year_from=filters["year_from"],
-        selected_year_to=filters["year_to"],
-        page=page,
-        total_pages=total_pages,
-        total_count=total_count,
-        range_start=offset + 1 if total_count else 0,
-        range_end=min(offset + EXPLORE_PAGE_SIZE, total_count),
+        has_watches=bool(watchlist),
+        can_watch=bool(filters["make"]) and (filters["make"], filters["model"]) not in {watch[1:3] for watch in watchlist},
     )
 
 
@@ -581,18 +690,18 @@ def csv_safe(value):
 def explore_export():
     """Download the vehicles on the current Explore page as a CSV, with blank
     To Pull and Notes columns ready for a pull list."""
-    filters, page, offset, total_count, total_pages, vehicles = load_explore_page(session["user_id"])
+    results = load_explore_page(session["user_id"])
 
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["To Pull", "Year", "Make", "Model", "Row", "Yard", "Date Found", "Spotted", "Notes"])
-    for vehicle_id, year, make, model, row_location, yard, date_found, is_spotted in vehicles:
+    for vehicle_id, year, make, model, row_location, yard, date_found, is_spotted, is_watched in results["vehicles"]:
         writer.writerow([
             "", csv_safe(year), csv_safe(make), csv_safe(model), csv_safe(row_location), csv_safe(yard),
             date_found, "Yes" if is_spotted else "", "",
         ])
 
-    filename = f"yardwatch-explore-page-{page}-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.csv"
+    filename = f"yardwatch-explore-page-{results['page']}-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.csv"
     return Response(
         "\ufeff" + out.getvalue(),  # BOM so Excel reads it as UTF-8
         mimetype="text/csv",
@@ -656,15 +765,15 @@ def admin_resync():
     yard_name = request.form.get("yard", "").strip()
 
     if yard_name and yard_name not in get_yard_names():
-        flash("That isn't a yard we check.")
+        flash("That isn't a yard we check.", "error")
         return redirect(url_for("routes.admin"))
 
     if start_resync(admin_email, yard_name or None):
         scope = yard_name or "every yard"
         how_long = "a few minutes" if yard_name else "10 minutes or more"
-        flash(f"Resync of {scope} started. It takes {how_long} - a report will be emailed to {admin_email} when it finishes.")
+        flash(f"Resync of {scope} started. It takes {how_long}. We'll email a report to {admin_email} when it's done.", "success")
     else:
-        flash("A resync is already running. You'll get the report by email when it finishes.")
+        flash("A resync is already running. You'll get the report by email when it finishes.", "info")
     return redirect(url_for("routes.admin"))
 
 
@@ -682,7 +791,7 @@ def admin_generate_codes():
 def admin_invite():
     email = request.form.get("email", "").strip().lower()
     if not email:
-        flash("Enter an email to send an invite.")
+        flash("Enter an email to send an invite.", "error")
         return redirect(url_for("routes.admin"))
 
     code = generate_invite_code_for_email(email, datetime.now(timezone.utc).isoformat())
@@ -701,7 +810,7 @@ def admin_invite():
         email, "You're invited to the YardWatch beta", body,
         include_link_footer=False, html_body=render_invite_email_html(code),
     )
-    flash(f"Invite sent to {email}.")
+    flash(f"Invite sent to {email}.", "success")
     return redirect(url_for("routes.admin"))
 
 
@@ -716,25 +825,22 @@ def api_models(make):
 @routes.route("/watchlist/add", methods=["POST"])
 @login_required
 def watchlist_add():
-    make = request.form["make"].strip().upper()
-    model = request.form.get("model", "").strip().upper()
-    year_from = request.form.get("year_from", "").strip()
-    year_to = request.form.get("year_to", "").strip()
-
-    if not make:
-        flash("Make is required.")
-        return redirect(url_for("routes.dashboard"))
-
-    if year_from and year_to and year_from > year_to:
-        flash("Year From can't be after Year To.")
+    car = read_car(request.form)
+    if not car["make"]:
+        flash("Pick a make first.", "error")
         return redirect(url_for("routes.dashboard"))
 
     added = add_watchlist_item(
-        session["user_id"], make, model, datetime.now(timezone.utc).isoformat(), year_from, year_to
+        session["user_id"], car["make"], car["model"], datetime.now(timezone.utc).isoformat(),
+        car["year_from"], car["year_to"],
     )
-
-    if not added:
-        flash("That's already on your watchlist.")
+    name = presenters.watch_text(**car)
+    if added:
+        count = get_explore_vehicle_count(**car)
+        in_yards = f"{count:,} in the yards right now." if count else "None in the yards yet, so we'll keep looking."
+        flash(f"Watching for {name}. {in_yards}", "success")
+    else:
+        flash(f"You're already watching for {presenters.watch_text(car['make'], car['model'])}. Edit that watch to change its years.", "error")
 
     return redirect(url_for("routes.dashboard"))
 
@@ -743,19 +849,12 @@ def watchlist_add():
 @login_required
 def watchlist_edit(item_id):
     """Change the years (and model) on a car already on the watchlist."""
-    model = request.form.get("model", "").strip().upper()
-    year_from = request.form.get("year_from", "").strip()
-    year_to = request.form.get("year_to", "").strip()
-
-    if year_from and year_to and year_from > year_to:
-        flash("Year From can't be after Year To.")
-        return redirect(url_for("routes.dashboard"))
-
-    result = update_watchlist_item(item_id, session["user_id"], model, year_from, year_to)
+    car = read_car(request.form)
+    result = update_watchlist_item(item_id, session["user_id"], car["model"], car["year_from"], car["year_to"])
     if result == "duplicate":
-        flash("You're already watching that model. Edit or remove the other one instead.")
+        flash("You're already watching that model. Edit or remove the other one instead.", "error")
     elif result == "updated":
-        flash("Watchlist updated.")
+        flash("Watch updated.", "success")
 
     return redirect(url_for("routes.dashboard"))
 
@@ -763,6 +862,11 @@ def watchlist_edit(item_id):
 @routes.route("/watchlist/remove/<int:item_id>", methods=["POST"])
 @login_required
 def watchlist_remove(item_id):
+    """Stop watching for a car, and remember it once so the next page can
+    offer Undo."""
+    for watch in get_watchlist(session["user_id"]):
+        if watch[0] == item_id:
+            session["removed_watch"] = dict(zip(CAR_FIELDS, watch[1:]))
     remove_watchlist_item(item_id, session["user_id"])
     return redirect(url_for("routes.dashboard"))
 
@@ -774,7 +878,7 @@ def join(token):
     there."""
     watch = read_join_token(current_app.secret_key, token)
     if not watch:
-        flash("That sign-up link has expired, but you can still join below.")
+        flash("That sign-up link has expired, but you can still join below.", "error")
         return redirect(url_for("routes.register"))
 
     session["pending_watch"] = {key: watch[key] for key in ("make", "model", "year_from", "year_to")}
@@ -783,12 +887,11 @@ def join(token):
         session["prefill_email"] = prospect["email"]
 
     if "user_id" in session:
-        label = apply_pending_watch(session["user_id"])
-        flash(f"Added {label} to your watchlist.")
+        flash(f"Watching for {apply_pending_watch(session['user_id'])}.", "success")
         return redirect(url_for("routes.dashboard"))
 
     if prospect and get_user_by_email(prospect["email"]):
-        flash("You already have an account. Log in and we'll add that car to your watchlist.")
+        flash("You already have an account. Log in and we'll add that car to your watchlist.", "info")
         return redirect(url_for("routes.login"))
 
     return redirect(url_for("routes.register"))
@@ -801,12 +904,12 @@ def waitlist():
     confirmation email."""
     if request.method == "POST":
         if not verify_turnstile(request.form.get("cf-turnstile-response"), request.remote_addr):
-            flash("Please complete the security check and try again.")
+            flash("Please complete the security check and try again.", "error")
             return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         emails, _ = parse_emails(request.form.get("email", ""))
         if len(emails) != 1:
-            flash("Enter one valid email address.")
+            flash("Enter one valid email address.", "error")
             return render_template("waitlist.html", state="form", turnstile_site_key=TURNSTILE_SITE_KEY)
 
         now = datetime.now(timezone.utc)
@@ -1014,9 +1117,9 @@ def admin_outreach():
             text, html = _outreach_email_parts(plan, join_url, None, test=True)
             try:
                 send_email(session["user_email"], "[TEST] " + plan["subject"], text, include_link_footer=False, html_body=html)
-                flash(f"Test email sent to {session['user_email']}.")
+                flash(f"Test email sent to {session['user_email']}.", "success")
             except Exception as e:
-                flash(f"The test email failed to send: {e}")
+                flash(f"The test email failed to send: {e}", "error")
             return redirect(url_for("routes.admin_outreach"))
 
         if action == "send":
@@ -1057,7 +1160,7 @@ def admin_outreach():
                     message += f" {len(failed)} failed to send: {', '.join(failed)}."
                 if plan["overflow"]:
                     message += f" {plan['overflow']} more were over the limit of {MAX_RECIPIENTS_PER_SEND} per send."
-                flash(message)
+                flash(message, "error" if failed else "success")
                 return redirect(url_for("routes.admin_outreach"))
 
         if action == "preview" and plan["ready"]:
@@ -1122,16 +1225,15 @@ def share_join(code):
     session.pop("prefill_email", None)
 
     if "user_id" in session:
-        label = apply_pending_watch(session["user_id"])
-        flash(f"Added {label} to your watchlist.")
+        flash(f"Watching for {apply_pending_watch(session['user_id'])}.", "success")
         return redirect(url_for("routes.dashboard"))
 
-    return redirect(url_for("routes.register"))
+    return redirect(url_for("routes.login" if "account" in request.args else "routes.register"))
 
 
 @routes.route("/admin/outreach/link/<code>/off", methods=["POST"])
 @super_admin_required
 def admin_share_link_off(code):
     deactivate_share_link(code)
-    flash("That link is turned off.")
+    flash("That link is turned off.", "success")
     return redirect(url_for("routes.admin_outreach"))

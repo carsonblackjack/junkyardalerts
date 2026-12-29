@@ -1,199 +1,178 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon, plate, find_row, picker_fields, year_options %}
+{% block title %}YardWatch | Dashboard{% endblock %}
+
+{% macro add_watch() %}
+<form class="picker" method="post" action="{{ url_for('routes.watchlist_add') }}" data-car-picker data-tally="tally" data-picture="start-yard" aria-label="Watch for a car">
+  {{ picker_fields(makes, years, id="add") }}
+  <button class="btn main" type="submit">Watch for it</button>
+</form>
+{% endmacro %}
+
+{% block extra_flash %}
+{% if removed_watch %}
+<div class="flashes"><div class="flash success" role="status">
+  {{ icon("check") }}
+  <span>Stopped watching for {{ watch_text(**removed_watch) }}.</span>
+  <form method="post" action="{{ url_for('routes.watchlist_add') }}">
+    {% for field, value in removed_watch.items() %}<input type="hidden" name="{{ field }}" value="{{ value }}">{% endfor %}
+    <button class="btn small undo" type="submit">{{ icon("undo") }}Undo</button>
+  </form>
+</div></div>
+{% endif %}
+{% endblock %}
+
 {% block content %}
-<h2>Welcome, {{ display_name }}</h2>
-
-<h3>Search Inventory</h3>
-<form method="get" action="{{ url_for('routes.dashboard') }}">
-    <label>Search
-        <input type="text" name="q" value="{{ search_query }}" placeholder="Year, make, model, row, or yard">
-    </label>
-    <button type="submit">Search</button>
-</form>
-
-{% if search_results is not none %}
-    <h4>Results for "{{ search_query }}"</h4>
-    {% if search_results %}
-        <table>
-            <thead>
-                <tr>
-                    <th>Year</th>
-                    <th>Make</th>
-                    <th>Model</th>
-                    <th>Row</th>
-                    <th>Yard</th>
-                    <th>Found</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for year, make, model, row_location, yard, date_found in search_results %}
-                    <tr>
-                        <td class="mono">{{ year }}</td>
-                        <td>{{ make }}</td>
-                        <td>{{ model }}</td>
-                        <td class="mono">{{ row_location }}</td>
-                        <td>{{ yard }}</td>
-                        <td>{{ date_found|us_date }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p>No vehicles matched that search.</p>
+{% set last_checked = yards|map(attribute="synced_at")|select|max if yards|map(attribute="synced_at")|select|list else none %}
+<div class="wrap page">
+  <header class="page-head">
+    <div>
+      {% if search_query %}
+      <h1>{% if search_results|length == 100 %}100 newest finds{% elif search_results %}{{ count_of(search_results|length, "find") }}{% else %}Not in the yards{% endif %}</h1>
+      <p class="lede">For “{{ search_query }}”. <a href="{{ url_for('routes.dashboard') }}">Back to your watches</a></p>
+      {% elif not watches %}
+      <h1>What are you after?</h1>
+      <p class="lede">{{ "Hi " ~ first_name ~ ". " if first_name }}Name a car. We'll show you every one in the yards right now, then email you the yard and row when another shows up.</p>
+      {% else %}
+      <h1>{% if new_matches %}{{ count_of(new_matches|length, "new match") }}{% elif matches %}Nothing new today{% else %}Still looking{% endif %}</h1>
+      <p class="lede">
+        {{ "Hi " ~ first_name ~ "." if first_name }}
+        {{ (matches|length|commas ~ (" car in the yards matches" if matches|length == 1 else " cars in the yards match") ~ " your watches.") if matches else "None of your cars are in the yards right now." }}
+        {{ "Last checked " ~ (last_checked|relative_time) ~ "." if last_checked }}
+      </p>
+      {% endif %}
+    </div>
+    {% if watches or search_query %}
+    <form class="search" role="search" action="{{ url_for('routes.dashboard') }}">
+      <label class="sr" for="q">Search every yard</label>
+      <input id="q" type="search" name="q" value="{{ search_query }}" maxlength="100" placeholder="Search: 2004 Subaru Outback" autocomplete="off" enterkeyhint="search">
+      <button class="btn" type="submit" aria-label="Search">{{ icon("search") }}</button>
+    </form>
     {% endif %}
-{% endif %}
+  </header>
 
-<h3>Inventory Overview</h3>
-<p>Tracking <strong>{{ total_vehicles }}</strong> vehicles across {{ counts_by_yard|length }} yards.</p>
-<ul class="yard-counts">
-    {% for yard, count in counts_by_yard %}
-        <li>{{ yard }}: {{ count }} <span class="sync-time">(synced {{ yard_sync_times.get(yard)|relative_time }})</span></li>
+  {% if search_query %}
+  {# ---- Search results ---- #}
+  {% if search_results %}
+  <ul class="finds">{% for car in search_results %}{{ find_row(car) }}{% endfor %}</ul>
+  {% else %}
+  <section class="block">
+    <h2>Want us to watch for one?</h2>
+    {{ add_watch() }}
+    <p class="tally" id="tally" role="status">We'll email you the yard and row when it shows up.</p>
+  </section>
+  {% endif %}
+
+  {% elif not watches %}
+  {# ---- First visit: pick a car and see it light up ---- #}
+  <section class="start">
+    {{ add_watch() }}
+    <p class="tally" id="tally" role="status"><b>{{ total_vehicles|commas }}</b> vehicles in the yards right now.</p>
+    <div class="yard" id="start-yard" data-yard data-total="{{ total_vehicles }}" data-lit="0" aria-hidden="true"></div>
+  </section>
+
+  {% elif new_matches %}
+  {# ---- New since yesterday ---- #}
+  <ul class="signs">
+    {% for car in new_matches[:6] %}
+    <li class="sign-card">
+      {{ plate(car.row, true) }}
+      <div>
+        <b>{{ car.year }} {{ car.name }}</b>
+        <span>{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span>
+        <span>Found {{ car.date|day_found|lower }}</span>
+      </div>
+    </li>
     {% endfor %}
-</ul>
+  </ul>
+  {% if new_matches|length > 6 %}<p class="more-link"><a class="btn line" href="{{ url_for('routes.explore') }}?watched=1">See all {{ new_matches|length }} new matches{{ icon("arrow") }}</a></p>{% endif %}
+  {% endif %}
 
-<h3>Recently Found</h3>
-{% if recent_vehicles %}
-    <table>
-        <thead>
-            <tr>
-                <th>Year</th>
-                <th>Make</th>
-                <th>Model</th>
-                <th>Row</th>
-                <th>Yard</th>
-                <th>Found</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for year, make, model, row_location, yard, date_found in recent_vehicles %}
-                <tr>
-                    <td class="mono">{{ year }}</td>
-                    <td>{{ make }}</td>
-                    <td>{{ model }}</td>
-                    <td class="mono">{{ row_location }}</td>
-                    <td>{{ yard }}</td>
-                    <td>{{ date_found|us_date }}</td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-{% else %}
-    <p>Nothing found yet.</p>
-{% endif %}
+  {% if not search_query %}
+  <div class="columns">
+    {% if watches %}
+    <section class="watches" aria-labelledby="watches-title">
+      <h2 id="watches-title">Your watches</h2>
+      {% if not match_emails_on %}
+      <div class="flash error note">{{ icon("alert") }}<span>Match emails are off, so we won't tell you when these show up. <a href="{{ url_for('routes.settings') }}">Turn them on</a></span></div>
+      {% endif %}
 
-<h3>Your Watchlist</h3>
-<form method="post" action="{{ url_for('routes.watchlist_add') }}">
-    <label>Year From (optional)
-        <select name="year_from" id="year-from-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}">{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Year To (optional)
-        <select name="year_to" id="year-to-select">
-            <option value="">No limit</option>
-            {% for year in years %}
-                <option value="{{ year }}">{{ year }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Make
-        <select name="make" id="make-select" required>
-            <option value="">Select Make</option>
-            {% for make in makes %}
-                <option value="{{ make }}">{{ make }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label>Model (optional)
-        <select name="model" id="model-select">
-            <option value="">Any model</option>
-        </select>
-    </label>
-    <button type="submit">Add to Watchlist</button>
-</form>
+      <button class="btn fold-button" type="button" data-toggle="add-watch" aria-expanded="false" aria-controls="add-watch">{{ icon("plus") }}Add a watch</button>
+      <div class="add fold" id="add-watch">
+        {{ add_watch() }}
+        <p class="tally" id="tally" role="status">Pick a car to see how many are in the yards.</p>
+      </div>
 
-{% if watchlist %}
-    <ul class="watchlist">
-        {% for item_id, make, model, year_from, year_to in watchlist %}
-            <li>
-                <span class="watch-label">{% if year_from or year_to %}{{ year_from or "any" }}-{{ year_to or "any" }} {% endif %}{{ make }}{% if model %} - {{ model }}{% else %} (any model){% endif %}</span>
-                <button type="button" class="watch-edit-toggle" aria-expanded="false" aria-controls="watch-edit-{{ item_id }}">Edit</button>
-                <form method="post" action="{{ url_for('routes.watchlist_remove', item_id=item_id) }}" style="display: inline;">
-                    <button type="submit">Remove</button>
-                </form>
-                <form method="post" action="{{ url_for('routes.watchlist_edit', item_id=item_id) }}" class="watch-edit" id="watch-edit-{{ item_id }}" data-make="{{ make }}" hidden>
-                    <label>Year From
-                        <select name="year_from" class="edit-year-from">
-                            <option value="">No limit</option>
-                            {% if year_from and year_from not in years %}<option value="{{ year_from }}" selected>{{ year_from }}</option>{% endif %}
-                            {% for year in years %}
-                                <option value="{{ year }}" {% if year == year_from %}selected{% endif %}>{{ year }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-                    <label>Year To
-                        <select name="year_to" class="edit-year-to">
-                            <option value="">No limit</option>
-                            {% if year_to and year_to not in years %}<option value="{{ year_to }}" selected>{{ year_to }}</option>{% endif %}
-                            {% for year in years %}
-                                <option value="{{ year }}" {% if year == year_to %}selected{% endif %}>{{ year }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-                    <label>Model
-                        <select name="model" class="edit-model">
-                            <option value="">Any model</option>
-                            {% if model %}<option value="{{ model }}" selected>{{ model }}</option>{% endif %}
-                        </select>
-                    </label>
-                    <button type="submit" class="watch-save">Save</button>
-                    <button type="button" class="watch-cancel">Cancel</button>
-                </form>
-            </li>
+      <ul class="watch-list">
+        {% for watch in watches %}
+        <li class="watch">
+          <div class="watch-head">
+            <div><h3>{{ watch.name }}</h3><span class="watch-years">{{ watch.years }}</span></div>
+            <span class="watch-actions">
+              <a class="btn plain small" href="#edit-{{ watch.id }}" data-edit-watch="{{ watch.id }}" role="button" aria-expanded="false" aria-controls="edit-{{ watch.id }}">{{ icon("edit") }}<span>Edit<i class="sr"> {{ watch.name }}</i></span></a>
+              <form method="post" action="{{ url_for('routes.watchlist_remove', item_id=watch.id) }}">
+                <button class="btn plain small" type="submit">{{ icon("x") }}<span>Remove<i class="sr"> {{ watch.name }}</i></span></button>
+              </form>
+            </span>
+          </div>
+
+          <form class="watch-form" id="edit-{{ watch.id }}" method="post" action="{{ url_for('routes.watchlist_edit', item_id=watch.id) }}" data-make="{{ watch.make }}">
+            <div class="field"><label for="model-{{ watch.id }}">Model</label>
+              <select id="model-{{ watch.id }}" name="model"><option value="">Any model</option>{% if watch.model %}<option value="{{ watch.model }}" selected>{{ watch.model|model_name }}</option>{% endif %}</select></div>
+            <div class="field"><label for="from-{{ watch.id }}">From</label><select id="from-{{ watch.id }}" name="year_from">{{ year_options(years, watch.year_from, "Any year") }}</select></div>
+            <div class="field"><label for="to-{{ watch.id }}">To</label><select id="to-{{ watch.id }}" name="year_to">{{ year_options(years, watch.year_to, "Any year") }}</select></div>
+            <button class="btn main" type="submit">Save</button>
+            <a class="btn plain" href="#watches-title" data-edit-cancel="{{ watch.id }}" role="button">Cancel</a>
+          </form>
+
+          {% if watch.matches %}
+          <ul class="watch-finds">
+            {% for car in watch.matches[:4] %}
+            <li>{{ plate(car.row, car.is_new) }}<span><b>{{ car.year }}{{ " " ~ (car.model|model_name) if not watch.model }}</b><span>{{ car.yard|yard_short }}</span><time datetime="{{ car.date }}" title="{{ car.date|us_date }}">{{ car.date|day_found }}</time></span></li>
+            {% endfor %}
+          </ul>
+          <p class="watch-foot">
+            <span><b>{{ watch.count|commas }}</b> in the yards{% if watch.new_count %}, <b class="hot">{{ watch.new_count }} new</b>{% endif %}</span>
+            <a href="{{ url_for('routes.explore') }}?{{ watch.query }}&amp;sort=row">{{ "See it" if watch.count == 1 else "See all " ~ (watch.count|commas) ~ " by row" if watch.count > 4 else "See them by row" }}{{ icon("arrow") }}</a>
+          </p>
+          {% else %}
+          <p class="watch-none">None in the yards right now. We'll email you when one shows up.</p>
+          {% endif %}
+        </li>
         {% endfor %}
-    </ul>
-{% else %}
-    <p>You're not watching anything yet. Add a make above.</p>
-{% endif %}
+      </ul>
+    </section>
+    {% endif %}
 
-<h3>Matches Found</h3>
-{% if match_groups %}
-    {% for group_make, group_model, group_year_from, group_year_to, matches in match_groups %}
-        <h4>{% if group_year_from or group_year_to %}{{ group_year_from or "any" }}-{{ group_year_to or "any" }} {% endif %}{{ group_make }}{% if group_model %} - {{ group_model }}{% else %} (any model){% endif %}</h4>
+    <div class="side{{ ' wide' if not watches }}">
+      <section aria-labelledby="yards-title">
+        <h2 id="yards-title">{{ "Where yours are" if matches else "The yards" }}</h2>
         {% if matches %}
-            <table>
-                <thead>
-                    <tr>
-                        <th>Year</th>
-                        <th>Make</th>
-                        <th>Model</th>
-                        <th>Row</th>
-                        <th>Yard</th>
-                        <th>Found</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for year, make, model, row_location, yard, date_found in matches %}
-                        <tr>
-                            <td class="mono">{{ year }}</td>
-                            <td>{{ make }}</td>
-                            <td>{{ model }}</td>
-                            <td class="mono">{{ row_location }}</td>
-                            <td>{{ yard }}</td>
-                            <td>{{ date_found|us_date }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        {% else %}
-            <p>No matches yet for this one.</p>
+        <div class="yard side-yard" data-yard data-total="{{ total_vehicles }}" data-lit="{{ matches|length }}" data-seed="mine" data-horizon="0.2" aria-hidden="true"></div>
         {% endif %}
-    {% endfor %}
-{% else %}
-    <p>No matches yet. Once a watched car shows up in inventory, it'll appear here.</p>
-{% endif %}
+        <ul class="yard-list">
+          {% for yard in yards|sort(attribute="mine", reverse=true) %}
+          <li>
+            <a href="{{ url_for('routes.explore') }}?{{ explore_query(watched='1' if yard.mine else '', yard=yard.name, sort='row' if yard.mine else '') }}">
+              <span><b>{{ yard.name|yard_city }}</b>{{ yard.name|yard_company }}</span>
+              <span class="yard-mine">{% if yard.mine %}<b>{{ yard.mine|commas }}</b> yours{% elif watches %}None yours{% endif %}</span>
+              <span class="yard-meta{{ ' stale' if yard.stale }}">{{ yard.count|commas }} vehicles, checked {{ yard.synced_at|relative_time }}</span>
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% if alert_yards and watches %}
+        <p class="hint">Your emails only cover {{ alert_yards|map("yard_short")|join(", ") }}. <a href="{{ url_for('routes.settings') }}#yards">Change</a></p>
+        {% endif %}
+      </section>
 
-<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+      <section aria-labelledby="recent-title">
+        <h2 id="recent-title">Just arrived</h2>
+        <ul class="finds compact">{% for car in recent[:6] %}{{ find_row(car) }}{% endfor %}</ul>
+        <p class="more-link"><a class="btn line" href="{{ url_for('routes.explore') }}">See everything new{{ icon("arrow") }}</a></p>
+      </section>
+    </div>
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

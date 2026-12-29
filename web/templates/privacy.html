@@ -1,11 +1,16 @@
-{% extends "base.html" %}
+{% extends "layout_app.html" if session.user_id else "layout_public.html" %}
+{% block title %}YardWatch | Privacy Policy{% endblock %}
 {% block content %}
-<h2>Privacy Policy</h2>
-<p class="sync-time">Last updated: August 26, 2026</p>
-
+<div class="wrap doc">
+<header>
+<h1>Privacy Policy</h1>
+<p class="stamp">Last updated: August 26, 2026</p>
+</header>
+<nav aria-label="On this page" data-doc-nav></nav>
+<article>
 <p>We're not lawyers - this is a plain explanation of what data YardWatch collects and what happens to it.</p>
 
-<h3>At a Glance</h3>
+<h2>At a Glance</h2>
 <table>
     <thead>
         <tr>
@@ -23,7 +28,7 @@
     </tbody>
 </table>
 
-<h3>What We Collect</h3>
+<h2>What We Collect</h2>
 <ul>
     <li><strong>Email and password</strong> - your password is never stored as plain text, only a one-way hash of it.</li>
     <li><strong>First name</strong> - optional, just used to say hi on your dashboard.</li>
@@ -33,10 +38,10 @@
     <li><strong>Search terms</strong> - what people search for on the dashboard, saved without any link back to who searched, so we can see overall demand (e.g. "a lot of people are searching for Subaru Foresters").</li>
 </ul>
 
-<h3>How We Use It</h3>
+<h2>How We Use It</h2>
 <p>To run your dashboard, your watchlist, and your email alerts. Search terms and watchlist demand are also looked at in aggregate (counts only, not tied to individual people) to understand what vehicles people are generally looking for.</p>
 
-<h3>Who We Share It With</h3>
+<h2>Who We Share It With</h2>
 <p>We use a small number of outside services to run the site, and they see the data needed to do their job:</p>
 <ul>
     <li><strong>SendGrid</strong> - sends the alert emails.</li>
@@ -46,21 +51,23 @@
 </ul>
 <p>We don't sell your personal information to advertisers or anyone else. If YardWatch is ever sold or transferred to a new owner, account data would transfer with it, still covered by this policy or one just as protective.</p>
 
-<h3>Cookies</h3>
+<h2>Cookies</h2>
 <p>YardWatch sets a cookie to keep you logged in for up to 30 days. Cloudflare's security check on login/signup may also set a cookie to confirm you're not a bot.</p>
 
-<h3>Your Choices</h3>
+<h2>Your Choices</h2>
 <p>You can turn off any or all email types from your Settings page, or use the one-click unsubscribe link at the bottom of any email. To delete your account or request a copy of your data, email <a href="mailto:yardwatchadmin@gmail.com">yardwatchadmin@gmail.com</a>.</p>
 
-<h3>Built With AI</h3>
+<h2>Built With AI</h2>
 <p>YardWatch's code was built with the help of AI coding tools. No AI is involved in deciding what shows up in your alerts or search results - that's plain, predictable matching against what the yards actually have listed.</p>
 
-<h3>Kids</h3>
+<h2>Kids</h2>
 <p>YardWatch isn't intended for anyone under 13, and we don't knowingly collect data from kids.</p>
 
-<h3>Changes</h3>
+<h2>Changes</h2>
 <p>We may update this policy as the site changes. We'll update the date at the top when we do.</p>
 
-<h3>Questions</h3>
+<h2>Questions</h2>
 <p>Reach out to <a href="mailto:yardwatchadmin@gmail.com">yardwatchadmin@gmail.com</a>.</p>
+</article>
+</div>
 {% endblock %}

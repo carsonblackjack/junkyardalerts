@@ -1469,32 +1469,57 @@ _EXPLORE_FILTER_SQL = """
     AND (? = '' OR v.year <= ?)
 """
 
+# True when the vehicle matches something on this user's watchlist.
+_WATCHED_SQL = """EXISTS (
+    SELECT 1 FROM watchlist w
+    WHERE w.user_id = ?
+    AND UPPER(w.make) = UPPER(v.make)
+    AND (w.model = '' OR UPPER(w.model) = UPPER(v.model))
+    AND (w.year_from = '' OR v.year >= w.year_from)
+    AND (w.year_to = '' OR v.year <= w.year_to)
+)"""
+
+# Rows are saved as text, so sort by length first: 9 comes before 10.
+_ROW_ORDER = "LENGTH(v.row_location), v.row_location"
+EXPLORE_SORTS = {
+    "newest": "v.date_found DESC, v.id DESC",
+    "row": f"v.yard, {_ROW_ORDER}, v.make, v.model, v.year, v.id",
+    "year": "v.year DESC, v.make, v.model, v.id",
+    "oldest": "v.year, v.make, v.model, v.id",
+    "make": "v.make, v.model, v.year DESC, v.id",
+}
+
 
 def _explore_filter_params(yard, make, model, year_from, year_to):
     return (yard, yard, make, make, model, model, year_from, year_from, year_to, year_to)
 
 
 def get_explore_vehicles(user_id, spotted_cutoff, yard="", make="", model="", year_from="", year_to="",
-                          limit=200, offset=0):
+                          limit=200, offset=0, sort="newest", watched=False):
     """Return one page of vehicles matching the Explore filters, along
     with whether this user has marked each one as spotted (within the
-    last 60 days):
-    [(vehicle_id, year, make, model, row_location, yard, date_found, is_spotted), ...]."""
+    last 60 days) and whether it matches their watchlist:
+    [(vehicle_id, year, make, model, row_location, yard, date_found, is_spotted, is_watched), ...].
+    sort is one of EXPLORE_SORTS; watched=True keeps only watchlist matches."""
+    order = EXPLORE_SORTS.get(sort, EXPLORE_SORTS["newest"])
+    watched_filter = f"AND {_WATCHED_SQL}" if watched else ""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q(f"""
         SELECT v.id, v.year, v.make, v.model, v.row_location, v.yard, v.date_found,
-               CASE WHEN s.id IS NOT NULL THEN 1 ELSE 0 END
+               CASE WHEN s.id IS NOT NULL THEN 1 ELSE 0 END,
+               CASE WHEN {_WATCHED_SQL} THEN 1 ELSE 0 END
         FROM vehicles v
         LEFT JOIN spotted s
             ON s.vehicle_id = v.id AND s.user_id = ? AND s.spotted_at >= ?
-        WHERE {_EXPLORE_FILTER_SQL}
-        ORDER BY v.date_found DESC
+        WHERE {_EXPLORE_FILTER_SQL} {watched_filter}
+        ORDER BY {order}
         LIMIT ? OFFSET ?
     """), (
-        user_id, spotted_cutoff,
+        user_id, user_id, spotted_cutoff,
         *_explore_filter_params(yard, make, model, year_from, year_to),
+        *((user_id,) if watched else ()),
         limit, offset,
     ))
     vehicles = cursor.fetchall()
@@ -1504,22 +1529,57 @@ def get_explore_vehicles(user_id, spotted_cutoff, yard="", make="", model="", ye
     return vehicles
 
 
-def get_explore_vehicle_count(yard="", make="", model="", year_from="", year_to=""):
+def get_explore_vehicle_count(yard="", make="", model="", year_from="", year_to="", watched_by=None):
     """Return how many vehicles match the Explore filters in total,
-    for the "Showing X-Y of Z" count and pagination."""
+    for the "Showing X-Y of Z" count and pagination. watched_by is a
+    user id: only count vehicles on that user's watchlist."""
+    watched_filter = f"AND {_WATCHED_SQL}" if watched_by else ""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q(f"""
         SELECT COUNT(*)
         FROM vehicles v
-        WHERE {_EXPLORE_FILTER_SQL}
-    """), _explore_filter_params(yard, make, model, year_from, year_to))
+        WHERE {_EXPLORE_FILTER_SQL} {watched_filter}
+    """), (
+        *_explore_filter_params(yard, make, model, year_from, year_to),
+        *((watched_by,) if watched_by else ()),
+    ))
     count = cursor.fetchone()[0]
 
     conn.close()
 
     return count
+
+
+def get_make_counts():
+    """Return [(make, vehicle_count), ...], biggest first."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT UPPER(make), COUNT(*) FROM vehicles GROUP BY UPPER(make) ORDER BY COUNT(*) DESC, UPPER(make)")
+    counts = cursor.fetchall()
+
+    conn.close()
+
+    return counts
+
+
+def get_model_year_counts(make):
+    """Return [(model, year, vehicle_count), ...] for one make."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        SELECT UPPER(model), year, COUNT(*) FROM vehicles
+        WHERE UPPER(make) = UPPER(?)
+        GROUP BY UPPER(model), year ORDER BY UPPER(model), year
+    """), (make,))
+    counts = cursor.fetchall()
+
+    conn.close()
+
+    return counts
 
 
 def toggle_spotted(user_id, vehicle_id, spotted_at):

@@ -1,0 +1,285 @@
+"""Turns database rows into the words and small dicts the pages show: car
+names, year ranges, "found yesterday", and each watch with its matches. No
+HTML in here, and no database calls."""
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from web.outreach import display_make, display_model, pluralize, vehicle_noun
+
+try:
+    LOCAL_TIME = ZoneInfo("America/Boise")
+except ZoneInfoNotFoundError:  # no time zone data on this machine
+    LOCAL_TIME = timezone(timedelta(hours=-7))
+
+YARD_COMPANIES = ("Jalopy Jungle",)
+YARD_CITIES = {"Trusty Pick-A-Part": "Caldwell"}
+
+NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+
+def today():
+    return datetime.now(LOCAL_TIME).date()
+
+
+# ---- Cars ----
+
+def car_name(make, model=""):
+    """"Subaru Outback", or just "Subaru" with no model."""
+    return f"{display_make(make)} {display_model(model)}".strip()
+
+
+def watch_name(make, model=""):
+    """"Subaru Outback", or "Any Subaru" when a watch covers every model."""
+    return car_name(make, model) if model else f"Any {display_make(make)}"
+
+
+def years_text(year_from="", year_to=""):
+    if year_from and year_to:
+        return year_from if year_from == year_to else f"{year_from}–{year_to}"
+    if year_from:
+        return f"{year_from} and newer"
+    if year_to:
+        return f"{year_to} and older"
+    return "Any year"
+
+
+def watch_text(make, model="", year_from="", year_to=""):
+    """A watch as part of a sentence: "2003–2007 Subaru Outback", "Subaru
+    Outback, 2003 and newer", "any Subaru"."""
+    name = car_name(make, model) if model else f"any {display_make(make)}"
+    if not (year_from or year_to):
+        return name
+    if model and year_from and year_to:
+        return f"{years_text(year_from, year_to)} {name}"
+    return f"{name}, {years_text(year_from, year_to)}"
+
+
+def cars_found(count, make, model="", year_from="", year_to=""):
+    """"49 Subaru Outbacks (2003–2007)"."""
+    text = f"{count:,} {vehicle_noun(make, model, count)}"
+    return f"{text} ({years_text(year_from, year_to)})" if year_from or year_to else text
+
+
+def picture_key(make, model="", year_from="", year_to=""):
+    """Decides which cars light up in the yard picture. The home page uses
+    the same key, so a search lights the same cars on every page."""
+    return f"{make}|{model}|{year_from or '0000'}|{year_to or '9999'}"
+
+
+def number_word(number):
+    """Small numbers read better as words: "six yards"."""
+    return NUMBER_WORDS[number] if 0 <= number < len(NUMBER_WORDS) else f"{number:,}"
+
+
+def commas(number):
+    return f"{number:,}"
+
+
+def count_of(number, noun):
+    """"1 match", "1,204 matches"."""
+    return f"{number:,} {noun if number == 1 else pluralize(noun)}"
+
+
+# ---- Yards ----
+
+def yard_city(yard):
+    """"Jalopy Jungle Garden City" -> "Garden City"."""
+    for company in YARD_COMPANIES:
+        if yard.startswith(company + " "):
+            return yard[len(company) + 1:]
+    return YARD_CITIES.get(yard, yard)
+
+
+def yard_company(yard):
+    """"Jalopy Jungle Garden City" -> "Jalopy Jungle"."""
+    for company in YARD_COMPANIES:
+        if yard.startswith(company + " "):
+            return company
+    return yard if yard in YARD_CITIES else ""
+
+
+def yard_short(yard):
+    """A name short enough for a button. Caldwell has two yards, so the
+    second one keeps its company name."""
+    return "Caldwell (Trusty)" if yard == "Trusty Pick-A-Part" else yard_city(yard)
+
+
+# ---- Dates ----
+
+def _parse_day(value):
+    try:
+        return date.fromisoformat((value or "")[:10])
+    except ValueError:
+        return None
+
+
+def day_found(value):
+    """"Today", "Yesterday", "3 days ago", then "Dec 12". Finds are dated in
+    UTC, so an evening check in Idaho can carry tomorrow's date: that's
+    still today."""
+    day = _parse_day(value)
+    if not day:
+        return value or ""
+    days = (today() - day).days
+    if days <= 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    if days < 7:
+        return f"{days} days ago"
+    text = f"{day:%b} {day.day}"
+    return text if day.year == today().year else f"{text}, {day.year}"
+
+
+def is_new(value):
+    """Found today or yesterday."""
+    day = _parse_day(value)
+    return bool(day) and (today() - day).days <= 1
+
+
+def is_stale(value, hours=13):
+    """True when a yard has missed at least one of its checks (they run
+    about every six hours)."""
+    if not value:
+        return True
+    try:
+        then = datetime.fromisoformat(value)
+    except ValueError:
+        return True
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - then > timedelta(hours=hours)
+
+
+# ---- Rows and watches ----
+
+def explore_query(**filters):
+    """The query string for an Explore page, leaving out blank filters."""
+    return urlencode({key: value for key, value in filters.items() if value})
+
+
+def find(year, make, model, row, yard, date_found):
+    """One vehicle, ready to show."""
+    return {
+        "year": year, "make": make, "model": model, "name": car_name(make, model),
+        "row": row, "yard": yard, "date": date_found, "is_new": is_new(date_found),
+    }
+
+
+def flag_mine(finds, watches):
+    """Mark which of these vehicles match something on the watchlist."""
+    def matches(car, watch):
+        return (
+            car["make"].upper() == watch["make"].upper()
+            and (not watch["model"] or car["model"].upper() == watch["model"].upper())
+            and (not watch["year_from"] or car["year"] >= watch["year_from"])
+            and (not watch["year_to"] or car["year"] <= watch["year_to"])
+        )
+    for car in finds:
+        car["mine"] = any(matches(car, watch) for watch in watches)
+    return finds
+
+
+def build_watches(watchlist, match_groups):
+    """One dict per car being watched, with its matches, newest first."""
+    groups = {(make, model): matches for make, model, _, _, matches in match_groups}
+    watches = []
+    for item_id, make, model, year_from, year_to in watchlist:
+        matches = [find(*row) for row in groups.get((make, model), [])]
+        watches.append({
+            "id": item_id, "make": make, "model": model, "year_from": year_from, "year_to": year_to,
+            "name": watch_name(make, model), "years": years_text(year_from, year_to),
+            "matches": matches, "count": len(matches),
+            "new_count": sum(match["is_new"] for match in matches),
+            "query": explore_query(make=make, model=model, year_from=year_from, year_to=year_to),
+        })
+    # New matches first, then the watches with the most to look at.
+    watches.sort(key=lambda watch: (-watch["new_count"], -watch["count"], watch["name"]))
+    return watches
+
+
+def unique_matches(watches):
+    """Every matching vehicle once, newest first, even when two watches
+    (say "Any Subaru" and "Subaru Outback") both match it."""
+    seen = {}
+    for watch in watches:
+        for match in watch["matches"]:
+            key = (match["year"], match["make"], match["model"], match["row"], match["yard"])
+            seen.setdefault(key, match)
+    return sorted(seen.values(), key=lambda match: match["date"] or "", reverse=True)
+
+
+def build_yards(counts_by_yard, sync_times, matches=()):
+    """One dict per yard: how much it has, how much of it is yours, and when
+    we last checked."""
+    mine = {}
+    for match in matches:
+        mine[match["yard"]] = mine.get(match["yard"], 0) + 1
+    return [
+        {
+            "name": yard, "count": count, "mine": mine.get(yard, 0),
+            "synced_at": sync_times.get(yard), "stale": is_stale(sync_times.get(yard)),
+        }
+        for yard, count in sorted(counts_by_yard)
+    ]
+
+
+# ---- Explore ----
+
+def page_numbers(page, total_pages):
+    """The page links to show, with None where some are skipped:
+    1 … 4 5 6 … 20."""
+    wanted = {1, total_pages, page - 1, page, page + 1}
+    if page <= 3:
+        wanted |= {2, 3, 4}
+    if page >= total_pages - 2:
+        wanted |= {total_pages - 3, total_pages - 2, total_pages - 1}
+    numbers, last = [], 0
+    for number in sorted(n for n in wanted if 1 <= n <= total_pages):
+        if number - last == 2:
+            numbers.append(number - 1)
+        elif number - last > 2:
+            numbers.append(None)
+        numbers.append(number)
+        last = number
+    return numbers
+
+
+def filter_chips(filters):
+    """[{label, query}] for each filter that's on: what it is, and the
+    query string that turns just that one off."""
+    chips = []
+
+    def add(label, *names):
+        rest = {key: value for key, value in filters.items() if key not in names}
+        chips.append({"label": label, "query": explore_query(**rest)})
+
+    if filters.get("watched"):
+        add("My watches", "watched")
+    if filters.get("yard"):
+        add(yard_short(filters["yard"]), "yard")
+    if filters.get("make"):
+        add(display_make(filters["make"]), "make", "model")
+    if filters.get("model"):
+        add(display_model(filters["model"]), "model")
+    if filters.get("year_from") or filters.get("year_to"):
+        add(years_text(filters.get("year_from"), filters.get("year_to")), "year_from", "year_to")
+    return chips
+
+
+FILTERS = {
+    "commas": commas,
+    "day_found": day_found,
+    "is_new": is_new,
+    "make_name": display_make,
+    "model_name": display_model,
+    "number_word": number_word,
+    "yard_city": yard_city,
+    "yard_company": yard_company,
+    "yard_short": yard_short,
+}
+HELPERS = {
+    "car_name": car_name, "watch_name": watch_name, "watch_text": watch_text, "years_text": years_text,
+    "count_of": count_of, "explore_query": explore_query, "picture_key": picture_key,
+}

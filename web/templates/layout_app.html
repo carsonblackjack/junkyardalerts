@@ -1,0 +1,48 @@
+{# Every signed-in page: links across the top, and along the bottom on phones. #}
+{% extends "base.html" %}
+{% from "_macros.html" import logo, icon, flashes %}
+{% block head %}
+<script>try{if(localStorage.getItem("yw-theme")==="bright")document.documentElement.dataset.theme="bright"}catch(e){}</script>
+<link rel="stylesheet" href="{{ asset('site/app.css') }}">
+{% endblock %}
+{% block body_class %}app{% endblock %}
+
+{% macro nav_links() %}
+{% set links = [("dashboard", "Dashboard", "plate"), ("explore", "Explore", "yard"), ("settings", "Settings", "sliders"), ("feedback", "Feedback", "chat")] %}
+{% if session.is_admin %}{% set links = links + [("admin", "Admin", "key")] %}{% endif %}
+{% for endpoint, name, symbol in links %}
+<a href="{{ url_for('routes.' ~ endpoint) }}"{% if request.endpoint and request.endpoint.startswith("routes." ~ endpoint) %} aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ name }}</span></a>
+{% endfor %}
+{% endmacro %}
+
+{% block body %}
+<header class="appbar">
+  <div class="wrap">
+    {{ logo() }}
+    <nav class="links" aria-label="Main">{{ nav_links() }}</nav>
+    <div class="tools">
+      <button class="icon-btn" type="button" data-theme-switch aria-pressed="false" aria-label="Bright mode, for reading in the sun" title="Bright mode, for reading in the sun">{{ icon("sun") }}</button>
+      <a class="icon-btn" href="{{ url_for('routes.logout') }}" aria-label="Log out" title="Log out">{{ icon("out") }}</a>
+    </div>
+  </div>
+</header>
+<main id="main">
+  {% block flashes %}<div class="wrap flash-wrap">{{ flashes() }}{% block extra_flash %}{% endblock %}</div>{% endblock %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot slim">
+  <div class="wrap">
+    <p>Cars sell and move. Confirm with the yard before you drive.</p>
+    <ul>
+      <li><a href="{{ url_for('routes.terms') }}">Terms</a></li>
+      <li><a href="{{ url_for('routes.privacy') }}">Privacy</a></li>
+      <li><a href="{{ url_for('routes.eula') }}">EULA</a></li>
+    </ul>
+  </div>
+</footer>
+<nav class="tabs" aria-label="Main, for phones">{{ nav_links() }}</nav>
+{% endblock %}
+{% block scripts %}
+<script src="{{ asset('site/yard.js') }}" defer></script>
+<script src="{{ asset('site/app.js') }}" defer></script>
+{% endblock %}

@@ -1,12 +1,14 @@
+import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 
 import sentry_sdk
 from dotenv import load_dotenv
-from flask import Flask, render_template
+from flask import Flask, render_template, request, url_for
 from sentry_sdk.integrations.flask import FlaskIntegration
 
 from database.database import initialize_database
+from web import presenters
 
 load_dotenv()
 
@@ -57,12 +59,31 @@ def format_relative_time(value):
     return f"{days} day{'s' if days != 1 else ''} ago"
 
 
+_asset_versions = {}
+
+
+def asset(filename):
+    """The URL of a stylesheet or script in /static, with a short fingerprint
+    of its contents on the end. Browsers can then keep the file for good
+    and still pick up a change the moment it's deployed."""
+    path = os.path.join(os.path.dirname(__file__), "static", filename)
+    changed_at = os.path.getmtime(path)
+    if _asset_versions.get(filename, (None,))[0] != changed_at:
+        with open(path, "rb") as file:
+            _asset_versions[filename] = (changed_at, hashlib.sha256(file.read()).hexdigest()[:10])
+    return url_for("static", filename=filename, v=_asset_versions[filename][1])
+
+
 def create_app():
     app = Flask(__name__)
     app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-me")
     app.permanent_session_lifetime = timedelta(days=30)
     app.jinja_env.filters["us_date"] = format_us_date
     app.jinja_env.filters["relative_time"] = format_relative_time
+    app.jinja_env.filters.update(presenters.FILTERS)
+    app.jinja_env.globals.update(presenters.HELPERS, asset=asset)
+    app.jinja_env.trim_blocks = True
+    app.jinja_env.lstrip_blocks = True
 
     # There's no DATABASE_URL locally (SQLite instead), so this doubles as
     # the same "are we actually in production" check used in database.py.
@@ -90,6 +111,10 @@ def create_app():
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        # Fingerprinted files (see asset() above) and fonts never change.
+        if response.status_code == 200 and request.endpoint == "static":
+            if "v" in request.args or request.path.startswith("/static/fonts/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
     return app
