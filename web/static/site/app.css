@@ -462,10 +462,12 @@ input[type="checkbox"][role="switch"]:checked { background: linear-gradient(var(
 .stats li { color: var(--text-2); }
 .stats b { display: block; margin-bottom: 6px; font: 800 clamp(2.5rem, 1.6rem + 2.6vw, 3.75rem)/.95 var(--display); color: var(--text); }
 .admin-pair { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 48px 72px; align-items: start; margin-top: 52px; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 20px; }
 .box { padding: 26px; background: var(--surface); }
 .box p { margin: 12px 0 20px; color: var(--text-2); }
 .box p:last-child { margin-bottom: 0; }
 .box form { display: grid; gap: 14px; }
+.box .flash { margin-bottom: 14px; }
 .block-wide { margin-top: 64px; }
 .block-wide > .lede { margin-top: 8px; color: var(--text-2); max-width: 60em; }
 .block-wide > .table, .block-wide > p:not(.lede) { margin-top: 22px; }

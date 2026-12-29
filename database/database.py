@@ -124,7 +124,7 @@ def initialize_database():
         ("preferred_yards", "TEXT NOT NULL DEFAULT ''"),
         ("matches_sent_through", "INTEGER"),  # see ALERT_MARKERS
         ("finds_sent_through", "INTEGER"),
-        ("summary_lists_cars", "INTEGER NOT NULL DEFAULT 0"),  # every new car in the daily summary, not just how many
+        ("summary_car_list", "INTEGER NOT NULL DEFAULT 1"),  # every new car in the daily summary, not just how many
     ]
     for column, definition in user_columns:
         _add_column(cursor, "users", column, definition)
@@ -635,14 +635,14 @@ def get_user_by_email(email):
 def get_user_by_id(user_id):
     """Return (id, email, notify_daily_summary, notify_recently_found,
     notify_watchlist_matches, first_name, preferred_yards,
-    summary_lists_cars) for this user id, or None. preferred_yards is a
+    summary_car_list) for this user id, or None. preferred_yards is a
     comma-separated string of yard names, or '' meaning "every yard"."""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q("""
         SELECT id, email, notify_daily_summary, notify_recently_found,
-               notify_watchlist_matches, first_name, preferred_yards, summary_lists_cars
+               notify_watchlist_matches, first_name, preferred_yards, summary_car_list
         FROM users WHERE id = ?
     """), (user_id,))
     user = cursor.fetchone()
@@ -681,16 +681,16 @@ def update_preferred_yards(user_id, yards):
     conn.close()
 
 
-def update_notification_preferences(user_id, daily_summary, recently_found, watchlist_matches, summary_lists_cars):
+def update_notification_preferences(user_id, daily_summary, recently_found, watchlist_matches, summary_car_list):
     """Update a user's email notification preferences."""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q("""
         UPDATE users
-        SET notify_daily_summary = ?, notify_recently_found = ?, notify_watchlist_matches = ?, summary_lists_cars = ?
+        SET notify_daily_summary = ?, notify_recently_found = ?, notify_watchlist_matches = ?, summary_car_list = ?
         WHERE id = ?
-    """), (int(daily_summary), int(recently_found), int(watchlist_matches), int(summary_lists_cars), user_id))
+    """), (int(daily_summary), int(recently_found), int(watchlist_matches), int(summary_car_list), user_id))
 
     conn.commit()
     conn.close()
@@ -783,7 +783,7 @@ def get_users_for_notifications():
 
     columns = (
         "id", "email", "notify_daily_summary", "notify_recently_found", "notify_watchlist_matches",
-        "unsubscribe_token", "preferred_yards", "matches_sent_through", "finds_sent_through", "summary_lists_cars",
+        "unsubscribe_token", "preferred_yards", "matches_sent_through", "finds_sent_through", "summary_car_list",
     )
     cursor.execute(f"SELECT {', '.join(columns)} FROM users ORDER BY id")
     users = [dict(zip(columns, row)) for row in cursor.fetchall()]

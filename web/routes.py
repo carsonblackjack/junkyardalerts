@@ -104,8 +104,9 @@ from web.outreach import (
 )
 from scraper.jalopy import ALL_MAKES as JALOPY_MAKES
 from scraper.trusty_pap import ALL_MAKES as TRUSTY_MAKES
-from scrape_job import get_yard_names
+from scrape_job import get_yard_names, send_daily_summary
 from web.resync import get_resync_status, start_resync
+from web.summary import get_summary_status, start_summary
 from web.turnstile import TURNSTILE_SITE_KEY, verify_turnstile
 
 routes = Blueprint("routes", __name__)
@@ -657,7 +658,7 @@ def settings():
             daily_summary="notify_daily_summary" in request.form,
             recently_found="notify_recently_found" in request.form,
             watchlist_matches="notify_watchlist_matches" in request.form,
-            summary_lists_cars="summary_lists_cars" in request.form,
+            summary_car_list="summary_car_list" in request.form,
         )
         update_preferred_yards(user_id, request.form.getlist("preferred_yards"))
         if request.headers.get("Accept") == "application/json":  # saved as they go, without leaving the page
@@ -674,7 +675,7 @@ def settings():
         notify_daily_summary=bool(user[2]),
         notify_recently_found=bool(user[3]),
         notify_watchlist_matches=bool(user[4]),
-        summary_lists_cars=bool(user[7]),
+        summary_car_list=bool(user[7]),
         all_yards=get_distinct_yards(),
         preferred_yards=preferred_yards,
     )
@@ -901,6 +902,8 @@ def admin():
             resync_started_by=resync_started_by,
             resync_scope=resync_scope,
             resync_yard_names=get_yard_names(),
+            summary=get_summary_status(),
+            summary_to_me=session.pop("summary_to_me", None),
             top_searches=presenters.search_rows(get_top_searches()),
             top_watchlist_demand=presenters.demand_rows(get_top_watchlist_demand()),
             unmet_searches=presenters.search_rows(get_unmet_searches()),
@@ -940,6 +943,19 @@ def admin_resync():
     else:
         flash("A resync is already running. You'll get the report by email when it finishes.", "info")
     return redirect(url_for("routes.admin"))
+
+
+@routes.route("/admin/summary", methods=["POST"])
+@super_admin_required
+def admin_summary():
+    """Send today's daily summary right now, to whoever asked or to everyone
+    who has it on. The box on the admin page says how it went."""
+    if request.form.get("to") == "everyone":
+        start_summary(last_seen=request.form.get("last", ""))
+    else:
+        sent, _ = send_daily_summary(only=session["user_id"])
+        session["summary_to_me"] = "sent" if sent else "failed"
+    return redirect(url_for("routes.admin", _anchor="summary"))
 
 
 @routes.route("/admin/generate-codes", methods=["POST"])
