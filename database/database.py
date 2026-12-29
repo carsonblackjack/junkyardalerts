@@ -453,8 +453,9 @@ def reconcile_yard(yard, seen_keys, max_missed=2, min_live_fraction=0.5):
 
 
 def create_user(email, password_hash, created_at, first_name=""):
-    """Add a new user. Returns the new user's id, or None if that email
-    is already taken (email must be unique)."""
+    """Add a new user. They start with only the emails about their own
+    watchlist; the rest are in Settings. Returns the new user's id, or None
+    if that email is already taken (email must be unique)."""
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -462,9 +463,10 @@ def create_user(email, password_hash, created_at, first_name=""):
         cursor.execute(_q(f"""
             INSERT INTO users (
                 email, password_hash, created_at, first_name, unsubscribe_token,
+                notify_watchlist_matches, notify_recently_found, notify_daily_summary,
                 matches_sent_through, finds_sent_through
             )
-            VALUES (?, ?, ?, ?, ?, ({NEWEST_VEHICLE}), ({NEWEST_VEHICLE})) RETURNING id
+            VALUES (?, ?, ?, ?, ?, 1, 0, 0, ({NEWEST_VEHICLE}), ({NEWEST_VEHICLE})) RETURNING id
         """), (email, password_hash, created_at, first_name, secrets.token_urlsafe(32)))
         user_id = cursor.fetchone()[0]
         conn.commit()

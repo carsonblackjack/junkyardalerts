@@ -92,6 +92,10 @@ class SiteTest(unittest.TestCase):
         browser.post("/login", data={"email": email, "password": password})
         return browser
 
+    def turn_on(self, browser, *emails, **more):
+        """Save the Settings page with just these emails on."""
+        browser.post("/settings", data={**{f"notify_{email}": "on" for email in emails}, **more})
+
     def user_id(self, email="dana@example.com"):
         return db.get_user_by_email(email)[0]
 
@@ -106,9 +110,18 @@ class SiteTest(unittest.TestCase):
 class AlertTests(SiteTest):
     MATCH, FIND = "A 2004 Subaru Outback just came in", "1 new car just came in"
 
-    def test_a_new_car_is_emailed_once(self):
-        self.sign_up().post("/watchlist/add", data={"make": "SUBARU", "year_from": "2003", "year_to": "2007"})
+    def test_a_new_member_only_gets_their_matches(self):
+        self.sign_up().post("/watchlist/add", data={"make": "SUBARU"})
         self.sign_up("riley@example.com")
+        self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"))
+        self.assertEqual(self.sent_to("dana@example.com"), [self.MATCH])
+        self.assertEqual(self.sent_to("riley@example.com"), [])
+
+    def test_a_new_car_is_emailed_once(self):
+        browser = self.sign_up()
+        browser.post("/watchlist/add", data={"make": "SUBARU", "year_from": "2003", "year_to": "2007"})
+        self.turn_on(browser, "watchlist_matches", "recently_found")
+        self.turn_on(self.sign_up("riley@example.com"), "recently_found")
         outback = FakeYard("2004 SUBARU OUTBACK")
         self.check(boise=outback)
         self.assertEqual(self.sent_to("dana@example.com"), [self.MATCH, self.FIND])
@@ -117,8 +130,8 @@ class AlertTests(SiteTest):
         self.assertEqual(self.emails, [])
 
     def test_a_failed_email_only_holds_up_that_person(self):
-        self.sign_up()
-        self.sign_up("riley@example.com")
+        self.turn_on(self.sign_up(), "recently_found")
+        self.turn_on(self.sign_up("riley@example.com"), "recently_found")
         self.failing = {"dana@example.com"}
         stats = self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
         self.assertEqual(self.sent_to("riley@example.com"), [self.FIND])
@@ -132,21 +145,21 @@ class AlertTests(SiteTest):
 
     def test_alerts_follow_each_persons_settings(self):
         browser = self.sign_up()
-        browser.post("/settings", data={"notify_recently_found": "on", "preferred_yards": NAMPA})
+        self.turn_on(browser, "recently_found", preferred_yards=NAMPA)
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"), nampa=FakeYard("1999 HONDA CIVIC"))
         self.assertIn("Row 12, Jalopy Jungle Nampa: 1999 Honda Civic", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), [self.FIND])
 
         # Alerts that were off don't pile up and arrive when they're turned on.
-        browser.post("/settings", data={})
+        self.turn_on(browser)
         self.check(nampa=FakeYard("1999 HONDA CIVIC", "2001 FORD F-150"))
-        browser.post("/settings", data={"notify_recently_found": "on"})
+        self.turn_on(browser, "recently_found")
         self.check(nampa=FakeYard("1999 HONDA CIVIC", "2001 FORD F-150"))
         self.assertEqual(self.sent_to("dana@example.com"), [])
 
     def test_a_new_member_isnt_sent_the_cars_already_there(self):
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
-        self.sign_up()
+        self.turn_on(self.sign_up(), "recently_found")
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
         self.assertEqual(self.sent_to("dana@example.com"), [])
 
@@ -181,7 +194,7 @@ class AlertTests(SiteTest):
         self.assertEqual(db.get_inventory_counts_by_yard(), [(BOISE, 20)])
 
     def test_a_long_list_stays_short_enough_for_gmail(self):
-        self.sign_up()
+        self.turn_on(self.sign_up(), "recently_found")
         self.check(boise=FakeYard(cars=[car("2004 SUBARU <b>OUTBACK</b>", row=str(row)) for row in range(500)]))
         email = next(email for email in self.emails if email["to"] == "dana@example.com")
         self.assertEqual(email["subject"], "500 new cars just came in")
@@ -191,7 +204,9 @@ class AlertTests(SiteTest):
         self.assertNotIn("<b>", email["html"].lower())  # what a yard's site says is text, never HTML
 
     def test_your_matches_stand_out_in_the_list_of_new_cars(self):
-        self.sign_up().post("/watchlist/add", data={"make": "SUBARU", "model": "OUTBACK"})
+        browser = self.sign_up()
+        browser.post("/watchlist/add", data={"make": "SUBARU", "model": "OUTBACK"})
+        self.turn_on(browser, "watchlist_matches", "recently_found")
         self.check(boise=FakeYard("2004 SUBARU OUTBACK", "1999 HONDA CIVIC"), nampa=FakeYard("2006 SUBARU OUTBACK"))
         matches, finds = (email for email in self.emails if email["to"] == "dana@example.com")
         self.assertEqual(matches["subject"], "2 Subaru Outbacks just came in")
@@ -209,9 +224,8 @@ class AlertTests(SiteTest):
                 self.assertEqual(response.status_code, 200)
 
     def test_the_daily_summary_counts_the_whole_day(self):
-        self.sign_up()
+        self.turn_on(self.sign_up(), "daily_summary")
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
-        self.sent_to("dana@example.com")
         self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK"))
         self.assertIn("We checked 1 car this morning.", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), ["1 new car since yesterday"])
@@ -326,7 +340,7 @@ class AccountTests(SiteTest):
         self.assertTrue(db.get_prospect_status("dana@example.com")["unsubscribed"])
 
     def test_gmails_unsubscribe_button(self):
-        self.sign_up()
+        self.turn_on(self.sign_up(), "recently_found")
         self.check(boise=FakeYard("2004 SUBARU OUTBACK"))
         headers = next(email["headers"] for email in self.emails if email["to"] == "dana@example.com")
         self.assertEqual(headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
