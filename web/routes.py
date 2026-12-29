@@ -1069,6 +1069,8 @@ def share_message(search):
     return {
         "count": count,
         "headline": f"{described} in {area_label} yards",
+        # For the page, which gives the years a line of their own.
+        "title": f"{describe_search(search['make'], search['model'], '', '', count)} in {area_label} yards",
         "summary": f"There {verb} {described} in {area_label} yards right now.",
         "button": f"Sign up and see {where}",
     }
