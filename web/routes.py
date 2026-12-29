@@ -5,10 +5,13 @@ import io
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.database import (
@@ -67,7 +70,7 @@ from database.database import (
     remove_watchlist_item,
     search_vehicles,
     set_admin_status,
-    toggle_spotted,
+    set_spotted,
     unsubscribe_by_token,
     update_first_name,
     update_notification_preferences,
@@ -77,7 +80,7 @@ from database.database import (
     use_reset_token,
 )
 from car_shapes import car_shape, shapes_text
-from local_time import today
+from local_time import local_day, today
 from notifications.emails import (
     render_invite_email_html,
     render_outreach_html,
@@ -722,13 +725,14 @@ def load_explore_page(user_id):
 @routes.route("/explore")
 @login_required
 def explore():
+    made = time.time()
     results = load_explore_page(session["user_id"])
     filters = results["filters"]
     finds = []
-    for vehicle_id, year, make, model, row, yard, date_found, is_spotted, is_watched in results.pop("vehicles"):
+    for vehicle_id, year, make, model, row, yard, date_found, spotted_at, is_watched in results.pop("vehicles"):
         finds.append({
             **presenters.find(year, make, model, row, yard, date_found),
-            "id": vehicle_id, "spotted": bool(is_spotted), "mine": bool(is_watched),
+            "id": vehicle_id, "spotted": bool(spotted_at), "mine": bool(is_watched),
         })
 
     watchlist = get_watchlist(session["user_id"])
@@ -740,6 +744,7 @@ def explore():
     return render_template(
         "explore.html",
         **results,
+        made=made,
         finds=finds,
         active=active,
         chips=presenters.filter_chips(active),
@@ -770,10 +775,10 @@ def explore_export():
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["To Pull", "Year", "Make", "Model", "Row", "Yard", "Date Found", "Spotted", "Notes"])
-    for vehicle_id, year, make, model, row_location, yard, date_found, is_spotted, is_watched in results["vehicles"]:
+    for vehicle_id, year, make, model, row_location, yard, date_found, spotted_at, is_watched in results["vehicles"]:
         writer.writerow([
             "", csv_safe(year), csv_safe(make), csv_safe(model), csv_safe(row_location), csv_safe(yard),
-            date_found, "Yes" if is_spotted else "", "",
+            date_found, "Yes" if spotted_at else "", "",
         ])
 
     filename = f"yardwatch-explore-page-{results['page']}-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.csv"
@@ -784,11 +789,70 @@ def explore_export():
     )
 
 
-@routes.route("/spotted/toggle/<int:vehicle_id>", methods=["POST"])
+def get_walk_cars():
+    """Every car in the yards that's on the reader's watchlist, and when they
+    checked it off."""
+    return [
+        {
+            **presenters.find(year, make, model, row, yard, date_found), "id": vehicle_id,
+            "spotted_at": spotted_at, "spotted_on": local_day(spotted_at) if spotted_at else "",
+        }
+        for vehicle_id, year, make, model, row, yard, date_found, spotted_at, _ in get_explore_vehicles(
+            session["user_id"], spotted_cutoff(), limit=10_000, watched=True,
+        )
+    ]
+
+
+@routes.route("/walk")
 @login_required
-def spotted_toggle(vehicle_id):
-    now_spotted = toggle_spotted(session["user_id"], vehicle_id, datetime.now(timezone.utc).isoformat())
-    return jsonify({"spotted": bool(now_spotted)}), 404 if now_spotted is None else 200
+def walk_yards():
+    """Pick the yard you're headed to."""
+    cars = get_walk_cars()
+    yards = presenters.build_yards(get_inventory_counts_by_yard(), get_yard_sync_times(), cars)
+    for yard in yards:
+        yard["seen"] = sum(car["yard"] == yard["name"] and bool(car["spotted_at"]) for car in cars)
+    return render_template("walk_yards.html", yards=yards, has_watches=bool(get_watchlist(session["user_id"])))
+
+
+@routes.route("/walk/<slug>")
+@login_required
+def walk(slug):
+    """One yard's walk list: the reader's cars in row order, each with a box
+    to check off."""
+    made = time.time()
+    yard = next((yard for yard in get_distinct_yards() if presenters.yard_slug(yard) == slug), None)
+    if not yard:
+        abort(404)
+    cars = get_walk_cars()
+    here = [car for car in cars if car["yard"] == yard]
+    stops, watches = presenters.build_walk(here, get_watchlist(session["user_id"]))
+    left = Counter(car["yard"] for car in cars if not car["spotted_at"])
+    return render_template(
+        "walk.html", yard=yard, stops=stops, watches=watches, total=len(here), seen=len(here) - left.pop(yard, 0),
+        next_row=next((stop["row"] or "?" for stop in stops for car in stop["cars"] if not car["spotted_at"]), None),
+        others=left.most_common(), synced_at=get_yard_sync_times().get(yard), made=made,
+    )
+
+
+@routes.route("/walk/sw.js")
+def walk_worker():
+    """The script that keeps walk lists on the phone, so they open with no
+    signal. It has to live at this address to look after these pages."""
+    response = send_from_directory(os.path.join(current_app.static_folder, "site"), "walk-sw.js", mimetype="text/javascript")
+    response.headers.update({"Cache-Control": "no-cache", "Service-Worker-Allowed": "/walk"})
+    return response
+
+
+@routes.route("/spotted/<int(max=2147483647):vehicle_id>", methods=["POST"])
+@login_required
+def spotted(vehicle_id):
+    """Check a car off (on=1), or take the check back. The phone keeps asking
+    until this gets through, so asking twice has to be fine."""
+    on = bool(request.form.get("on"))
+    now = datetime.now(timezone.utc)
+    if not set_spotted(session["user_id"], vehicle_id, now.isoformat() if on else None):
+        return jsonify({"gone": True}), 404
+    return jsonify({"spotted": on, "at": now.timestamp()})
 
 
 @routes.route("/admin")

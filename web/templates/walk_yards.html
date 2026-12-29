@@ -1,0 +1,38 @@
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}YardWatch | Walk list{% endblock %}
+
+{% block content %}
+<div class="wrap page">
+  <header class="page-head">
+    <div>
+      <h1>Which yard?</h1>
+      <p class="lede">You’ll get the cars you’re watching for, in row order, with a box to check off each one as you go.</p>
+    </div>
+  </header>
+
+  {% set mine = yards|selectattr("mine")|sort(attribute="mine", reverse=true)|list %}
+  {% if mine %}
+  <ul class="walk-yards">
+    {% for yard in mine %}
+    <li>
+      <a href="{{ url_for('routes.walk', slug=yard.name|yard_slug) }}">
+        <b>{{ yard.name|yard_city }}</b>
+        <span class="walk-count"><b>{{ yard.mine|commas }}</b> {{ "car" if yard.mine == 1 else "cars" }}</span>
+        <span>{{ yard.name|yard_company }}{% if yard.stale %}<span class="stale">, last updated {{ yard.synced_at|relative_time }}</span>{% endif %}</span>
+        {% if yard.seen %}<span class="walk-seen">{{ "All" if yard.seen == yard.mine else yard.seen|commas }} checked off</span>{% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% set without = yards|rejectattr("mine")|map(attribute="name")|map("yard_short")|list %}
+  {% if without %}<p class="hint">None of yours in {{ without|and_list }} right now.</p>{% endif %}
+  {% else %}
+  <div class="empty">
+    <h2>{{ "None of yours right now" if has_watches else "Nothing to walk to yet" }}</h2>
+    <p>{{ "We’ll email you the yard and row when one shows up." if has_watches else "Tell us which cars you’re after, and they’ll be listed here by yard and row." }}</p>
+    <div class="empty-actions"><a class="btn {{ '' if has_watches else 'main' }}" href="{{ url_for('routes.dashboard') }}">{{ "Go to your dashboard" if has_watches else "Add a watch" }}</a></div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

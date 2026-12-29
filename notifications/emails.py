@@ -3,11 +3,10 @@
 Every email is the same page: the yard at dusk, a headline, whatever that
 email has to say, and one orange button. Mail apps only follow old-fashioned
 HTML, so it's all tables, with the styles written out on every tag."""
-import re
 from html import escape
 from itertools import groupby
 
-from car_names import car_name, count_of, unsplit, vehicle_noun
+from car_names import car_name, count_of, row_order, unsplit, vehicle_noun
 from car_shapes import count_shapes
 from notifications.notifier import WEBSITE_URL
 
@@ -127,9 +126,7 @@ def _because(setting):
 
 def _walking_order(vehicle):
     """Yard by yard, then row 2 before row 12."""
-    row = str(vehicle["row"] or "")
-    number = re.match(r"\d+", row)
-    return vehicle["yard"], int(number[0]) if number else float("inf"), row
+    return vehicle["yard"], row_order(vehicle["row"])
 
 
 def _models(vehicles):

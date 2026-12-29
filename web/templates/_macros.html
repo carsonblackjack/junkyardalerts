@@ -16,7 +16,7 @@
 
 {# One car in a list. With spot=true it gets the "Spotted" box from Explore. #}
 {% macro find_row(car, spot=false) %}
-<li class="find{{ ' seen' if spot and car.spotted }}">
+<li class="find">
   {{ plate(car.row, car.mine) }}
   <b class="find-car">{{ car.year }} {{ car.name|unsplit }}</b>
   <span class="find-yard"><span class="full">{{ car.yard|yard_city }}<i class="company">, {{ car.yard|yard_company }}</i></span><span class="brief">{{ car.yard|yard_short }}</span></span>

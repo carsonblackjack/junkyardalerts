@@ -1,5 +1,6 @@
 """How to write a car's name. The yards list "SUBARU OUTBACK"; people read
-"Subaru Outback". The pages and the emails both use these."""
+"Subaru Outback". And which row to walk to first. The pages and the emails
+both use these."""
 import re
 from html import escape
 
@@ -49,6 +50,12 @@ def car_name(make, model=""):
 def unsplit(text):
     """The text as HTML, with names like F-150 kept on one line."""
     return re.sub(r"\w+(-\w+)+", r'<span style="white-space:nowrap">\g<0></span>', escape(text))
+
+
+def row_order(row):
+    """For sorting: row 2, row 12, row 12B, then the cars with no row."""
+    number = re.match(r"\d+", row or "")
+    return int(number[0]) if number else float("inf"), row or ""
 
 
 def pluralize(noun):

@@ -8,10 +8,10 @@
 {% block body_class %}app{% endblock %}
 
 {% macro nav_links() %}
-{% set links = [("dashboard", "Dashboard", "plate"), ("explore", "Explore", "yard"), ("settings", "Settings", "sliders"), ("feedback", "Feedback", "chat")] %}
+{% set links = [("dashboard", "Dashboard", "plate"), ("walk_yards", "Walk list", "walk"), ("explore", "Explore", "yard"), ("settings", "Settings", "sliders"), ("feedback", "Feedback", "chat")] %}
 {% if session.is_admin %}{% set links = links + [("admin", "Admin", "key")] %}{% endif %}
 {% for endpoint, name, symbol in links %}
-<a href="{{ url_for('routes.' ~ endpoint) }}"{% if request.endpoint and request.endpoint.startswith("routes." ~ endpoint) %} aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ name }}</span></a>
+<a href="{{ url_for('routes.' ~ endpoint) }}"{% if request.endpoint and request.endpoint.startswith("routes." ~ endpoint|replace("_yards", "")) %} aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ name }}</span></a>
 {% endfor %}
 {% endmacro %}
 
@@ -40,7 +40,7 @@
     </ul>
   </div>
 </footer>
-<nav class="tabs" aria-label="Main, for phones">{{ nav_links() }}</nav>
+{% block tabs %}<nav class="tabs" aria-label="Main, for phones">{{ nav_links() }}</nav>{% endblock %}
 <div class="toaster" id="toaster" role="status"></div>
 {% endblock %}
 {% block scripts %}

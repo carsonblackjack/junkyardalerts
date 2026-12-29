@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from car_names import car_name, count_of, display_make, display_model, vehicle_noun
+from car_names import car_name, count_of, display_make, display_model, row_order, vehicle_noun
 from local_time import today
 
 YARD_COMPANIES = ("Jalopy Jungle",)
@@ -102,6 +102,11 @@ def yard_short(yard):
     return "Caldwell (Trusty)" if yard == "Trusty Pick-A-Part" else yard_city(yard)
 
 
+def yard_slug(yard):
+    """How a yard is written in a web address: "garden-city"."""
+    return re.sub(r"[^a-z0-9]+", "-", yard_short(yard).lower()).strip("-")
+
+
 # ---- Dates ----
 
 def _parse_day(value):
@@ -125,6 +130,12 @@ def day_found(value):
         return f"{days} days ago"
     text = f"{day:%b} {day.day}"
     return text if day.year == today().year else f"{text}, {day.year}"
+
+
+def inline_day(value):
+    """The same, for the middle of a sentence: "today", "Dec 12"."""
+    text = day_found(value)
+    return text.lower() if text in ("Today", "Yesterday") else text
 
 
 def within_days(value, days):
@@ -166,18 +177,39 @@ def find(year, make, model, row, yard, date_found):
     }
 
 
+def fits(car, watch):
+    """Whether this watch covers this vehicle."""
+    return (
+        car["make"].upper() == watch["make"].upper()
+        and (not watch["model"] or car["model"].upper() == watch["model"].upper())
+        and (not watch["year_from"] or car["year"] >= watch["year_from"])
+        and (not watch["year_to"] or car["year"] <= watch["year_to"])
+    )
+
+
 def flag_mine(finds, watches):
     """Mark which of these vehicles match something on the watchlist."""
-    def matches(car, watch):
-        return (
-            car["make"].upper() == watch["make"].upper()
-            and (not watch["model"] or car["model"].upper() == watch["model"].upper())
-            and (not watch["year_from"] or car["year"] >= watch["year_from"])
-            and (not watch["year_to"] or car["year"] <= watch["year_to"])
-        )
     for car in finds:
-        car["mine"] = any(matches(car, watch) for watch in watches)
+        car["mine"] = any(fits(car, watch) for watch in watches)
     return finds
+
+
+def build_walk(cars, watchlist):
+    """The reader's cars in one yard, for the walk list. Returns the stops to
+    make, one per row in walking order, and the watches with a car here."""
+    watches = [
+        {"id": item_id, "make": make, "model": model, "year_from": year_from, "year_to": year_to, "name": watch_name(make, model), "count": 0}
+        for item_id, make, model, year_from, year_to in watchlist
+    ]
+    stops = []
+    for car in sorted(cars, key=lambda car: (row_order(car["row"]), car["name"], car["year"])):
+        car["watches"] = [watch["id"] for watch in watches if fits(car, watch)]
+        for watch in watches:
+            watch["count"] += watch["id"] in car["watches"]
+        if not stops or stops[-1]["row"] != car["row"]:
+            stops.append({"row": car["row"], "cars": []})
+        stops[-1]["cars"].append(car)
+    return stops, [watch for watch in watches if watch["count"]]
 
 
 def build_watches(watchlist, match_groups):
@@ -287,6 +319,7 @@ FILTERS = {
     "commas": commas,
     "curly": curly,
     "day_found": day_found,
+    "inline_day": inline_day,
     "is_new": is_new,
     "make_name": display_make,
     "model_name": display_model,
@@ -294,6 +327,7 @@ FILTERS = {
     "yard_city": yard_city,
     "yard_company": yard_company,
     "yard_short": yard_short,
+    "yard_slug": yard_slug,
 }
 HELPERS = {
     "car_name": car_name, "watch_name": watch_name, "watch_text": watch_text, "years_text": years_text,

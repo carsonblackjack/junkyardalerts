@@ -154,7 +154,7 @@
         <ul class="yard-list">
           {% for yard in yards|sort(attribute="mine", reverse=true) %}
           <li>
-            <a href="{{ url_for('routes.explore') }}?{{ explore_query(watched='1' if yard.mine else '', yard=yard.name, sort='row' if yard.mine else '') }}">
+            <a href="{{ url_for('routes.walk', slug=yard.name|yard_slug) if yard.mine else url_for('routes.explore', yard=yard.name) }}">
               <span><b>{{ yard.name|yard_city }}</b>{{ yard.name|yard_company }}</span>
               <span class="yard-mine">{% if yard.mine %}<b>{{ yard.mine|commas }}</b> yours{% elif watches %}None yours{% endif %}</span>
               <span class="yard-meta{{ ' stale' if yard.stale }}">{{ yard.count|commas }} vehicles, checked {{ yard.synced_at|relative_time }}</span>

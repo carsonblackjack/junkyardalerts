@@ -1,5 +1,6 @@
 /* Signed-in pages: bright mode, short messages, "are you sure?", settings
-   that save themselves, editing a watch, and Explore's live filters. */
+   that save themselves, editing a watch, checking off cars, and Explore's
+   live filters. */
 (function () {
   'use strict';
 
@@ -208,6 +209,72 @@
     if (event.key === ' ' && event.target.matches && event.target.matches('a[role="button"]')) { event.preventDefault(); event.target.click(); }
   });
 
+  /* ---- Checking off the cars you've seen ----
+     Yards have bad signal. So a check shows right away, stays on the phone,
+     and keeps being sent until it's saved. walk.js listens for "yw:check"
+     and "yw:unsent". */
+  var list = document.querySelector('[data-checks]'), catchUp = null;
+  if (list) {
+    var place = 'yw-checks-' + list.dataset.checks, checks = {}, sending = false, tries = 0, again;
+    try { checks = JSON.parse(localStorage.getItem(place)) || {}; } catch (error) { /* none kept */ }
+    var keep = function () { try { localStorage.setItem(place, JSON.stringify(checks)); } catch (error) { /* lasts for this page */ } };
+    var unsent = function () { return Object.keys(checks).filter(function (id) { return !checks[id].saved; }); };
+    var tell = function (name, detail) { document.dispatchEvent(new CustomEvent(name, { detail: detail })); };
+
+    var send = function () {
+      var id = unsent()[0];
+      clearTimeout(again);
+      if (sending || !id) return;
+      var on = checks[id].on;
+      sending = true;
+      fetch('/spotted/' + id, { method: 'POST', keepalive: true, body: new URLSearchParams({ on: on ? '1' : '' }) }).then(function (response) {
+        if (response.redirected) throw new Error('logged out');
+        if (!response.ok && response.status !== 404) throw new Error('not saved');
+        return response.json();
+      }).then(function (answer) {
+        if (answer.gone) { delete checks[id]; say('That car has left the yard.'); }
+        else if (checks[id].on === on) checks[id].saved = answer.at;
+        keep();
+        sending = false;
+        tries = 0;
+        if (unsent().length) send(); else tell('yw:unsent', '');
+      }).catch(function (error) {
+        sending = false;
+        var out = error.message === 'logged out';
+        if (!tries++ && !list.matches('.walk-list')) say(out ? 'You’re logged out, so that didn’t save.' : 'No signal. We’ll save that when it’s back.');
+        tell('yw:unsent', out ? 'logged out' : 'no signal');
+        if (!out) again = setTimeout(send, Math.min(60, 5 * tries) * 1000);
+      });
+    };
+
+    /* What a page shows can be older than what this phone knows: it was made
+       before the last few checks were saved, or they haven't been yet. */
+    catchUp = function (made) {
+      Object.keys(checks).forEach(function (id) {
+        if (checks[id].saved && checks[id].saved <= made) { delete checks[id]; return; }
+        var box = list.querySelector('[data-spotted="' + id + '"]');
+        if (box) box.checked = checks[id].on;
+      });
+      keep();
+    };
+    catchUp(+list.dataset.made);
+    send();
+    list.addEventListener('change', function (event) {
+      var box = event.target;
+      if (!box.dataset.spotted) return;
+      checks[box.dataset.spotted] = { on: box.checked };
+      keep();
+      tell('yw:check', box);
+      send();
+    });
+    window.addEventListener('online', send);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) send(); });
+  }
+  // The walk lists kept on this phone are gone once you log out.
+  document.addEventListener('click', function (event) {
+    if (window.caches && event.target.closest && event.target.closest('a[href="/logout"]')) caches.delete('walk');
+  });
+
   /* ---- Explore: changing a filter swaps in the new results ---- */
   var filters = document.getElementById('filters'), results = document.getElementById('results');
   if (filters && results) {
@@ -228,6 +295,7 @@
         document.querySelectorAll('[data-swap]').forEach(function (part) {
           part.innerHTML = fresh.getElementById(part.id).innerHTML;
         });
+        catchUp(+fresh.getElementById('results').dataset.made);
         results.removeAttribute('aria-busy');
         history.pushState(null, '', url);
         shown = address();
@@ -240,28 +308,5 @@
     window.addEventListener('popstate', function () { if (address() !== shown) location.reload(); });
     var picked = filters.querySelector('.yard-chips input:checked');
     if (picked && picked.value) picked.parentNode.scrollIntoView({ block: 'nearest', inline: 'center' });
-
-    // Check off a car you've seen in person. Yards have bad signal, so if it
-    // doesn't save, say so and put the box back.
-    results.addEventListener('change', function (event) {
-      var box = event.target;
-      if (!box.dataset.spotted) return;
-      var row = box.closest('.find');
-      var problem = 'That didn’t save. Check your signal and try again.';
-      box.disabled = true;
-      fetch('/spotted/toggle/' + box.dataset.spotted, { method: 'POST' }).then(function (response) {
-        if (response.status === 404) problem = 'That car has left the yard.';
-        if (!response.ok || response.redirected) throw new Error('not saved');
-        return response.json();
-      }).then(function (saved) {
-        box.checked = saved.spotted;
-      }).catch(function () {
-        box.checked = !box.checked;
-        say(problem);
-      }).then(function () {
-        box.disabled = false;
-        row.classList.toggle('seen', box.checked);
-      });
-    });
   }
 })();

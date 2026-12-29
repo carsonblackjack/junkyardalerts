@@ -1,0 +1,82 @@
+{% extends "layout_app.html" %}
+{% from "_macros.html" import icon, plate %}
+{% block title %}YardWatch | Walk list for {{ yard|yard_short }}{% endblock %}
+{% block body_class %}app{{ " walking" if total }}{% endblock %}
+
+{% block content %}
+<div class="wrap page walk">
+  <header class="walk-head">
+    <a class="back" href="{{ url_for('routes.walk_yards') }}">{{ icon("back") }}All yards</a>
+    <h1>{{ yard|yard_city }}</h1>
+    <p class="lede">{{ yard|yard_company }}, updated {{ synced_at|relative_time }}.</p>
+    {% if watches|length > 1 %}
+    <fieldset class="chips yard-chips js-only" id="walk-pick">
+      <legend class="sr">Show</legend>
+      <label class="chip"><input type="radio" name="watch" value="" checked><span>All {{ total|commas }}</span></label>
+      {% for watch in watches|sort(attribute="count", reverse=true) %}
+      <label class="chip"><input type="radio" name="watch" value="{{ watch.id }}"><span>{{ watch.name }} <small>{{ watch.count|commas }}</small></span></label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
+    {% if total %}<button class="btn small line js-only" id="walk-print" type="button">{{ icon("print") }}Print the list</button>{% endif %}
+  </header>
+
+  <div>
+    {% if total %}
+    <ol class="walk-list" id="walk" data-checks="{{ session.user_id }}" data-made="{{ made }}">
+      {% for stop in stops %}
+      <li class="stop">
+        {{ plate(stop.row, true) }}
+        <ul>
+          {% for car in stop.cars %}
+          <li>
+            <label class="tick" data-watches="{{ car.watches|join(' ') }}">
+              <input type="checkbox" data-spotted="{{ car.id }}" data-at="{{ car.spotted_at or '' }}"{{ " checked" if car.spotted_at }}>
+              <b>{{ car.year }} {{ car.name|unsplit }}</b>
+              <span class="tick-found">Found {{ car.date|inline_day }}</span>
+              <span class="tick-seen">Checked off {{ car.spotted_on|inline_day or "today" }}</span>
+            </label>
+          </li>
+          {% endfor %}
+        </ul>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="hint">Checks clear themselves after 60 days.</p>
+    {% else %}
+    <div class="empty">
+      <h2>None of yours here right now</h2>
+      <p>We’ll email you when one shows up.</p>
+      <div class="empty-actions"><a class="btn" href="{{ url_for('routes.explore', yard=yard) }}">See everything in this yard</a></div>
+    </div>
+    {% endif %}
+
+    {% if others %}
+    <section class="walk-next" id="walk-more" aria-labelledby="walk-more-title">
+      <h2 id="walk-more-title">Next yard</h2>
+      <ul class="yard-list">
+        {% for name, left in others %}
+        <li><a href="{{ url_for('routes.walk', slug=name|yard_slug) }}"><span><b>{{ name|yard_city }}</b>{{ name|yard_company }}</span><span class="yard-mine"><b>{{ left|commas }}</b> to see</span></a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block tabs %}
+{% if total %}
+<div class="walk-bar js-only" role="region" aria-label="Your progress">
+  <div class="wrap">
+    <p class="walk-tally" role="status"><b id="walk-seen">{{ seen|commas }}</b> of <span id="walk-total">{{ total|commas }}</span><span class="walk-word"> checked off</span></p>
+    <button class="btn main" id="walk-go" type="button"><span>{{ "Next: row " ~ next_row if next_row else "Next yard" }}</span>{{ icon("down") }}</button>
+    <p class="walk-note" id="walk-note" role="status" hidden></p>
+  </div>
+  <i class="walk-meter" id="walk-meter" style="--share: {{ (seen / total)|round(4) }}"></i>
+</div>
+{% else %}{{ super() }}{% endif %}
+{% endblock %}
+
+{% block scripts %}{{ super() }}
+<script src="{{ asset('site/walk.js') }}" defer></script>{% endblock %}

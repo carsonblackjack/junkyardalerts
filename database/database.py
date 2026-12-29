@@ -1605,7 +1605,7 @@ def get_explore_vehicles(user_id, spotted_cutoff, yard="", make="", model="", ye
     """Return one page of vehicles matching the Explore filters, along
     with whether this user has marked each one as spotted (within the
     last 60 days) and whether it matches their watchlist:
-    [(vehicle_id, year, make, model, row_location, yard, date_found, is_spotted, is_watched), ...].
+    [(vehicle_id, year, make, model, row_location, yard, date_found, spotted_at, is_watched), ...].
     sort is one of EXPLORE_SORTS; watched=True keeps only watchlist matches."""
     order = EXPLORE_SORTS.get(sort, EXPLORE_SORTS["newest"])
     watched_filter = f"AND {_WATCHED_SQL}" if watched else ""
@@ -1614,7 +1614,7 @@ def get_explore_vehicles(user_id, spotted_cutoff, yard="", make="", model="", ye
 
     cursor.execute(_q(f"""
         SELECT v.id, v.year, v.make, v.model, v.row_location, v.yard, v.date_found,
-               CASE WHEN s.id IS NOT NULL THEN 1 ELSE 0 END,
+               s.spotted_at,
                CASE WHEN {_WATCHED_SQL} THEN 1 ELSE 0 END
         FROM vehicles v
         LEFT JOIN spotted s
@@ -1727,34 +1727,28 @@ def get_sample_vehicles(limit):
     return vehicles
 
 
-def toggle_spotted(user_id, vehicle_id, spotted_at):
-    """Mark a vehicle as spotted if it wasn't, or un-mark it if it was.
-    Returns the new state (True if now spotted, False if now cleared), or
-    None if the vehicle has left the yard."""
+def set_spotted(user_id, vehicle_id, spotted_at):
+    """Mark a vehicle as spotted, or un-mark it when spotted_at is None.
+    Doing it twice changes nothing, so a phone with a bad signal can keep
+    trying. Returns False if the vehicle has left the yard."""
     conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute(_q("SELECT 1 FROM vehicles WHERE id = ?"), (vehicle_id,))
-    if not cursor.fetchone():
-        conn.close()
-        return None
+    in_yard = cursor.fetchone() is not None
 
-    cursor.execute(_q("SELECT id FROM spotted WHERE user_id = ? AND vehicle_id = ?"), (user_id, vehicle_id))
-    existing = cursor.fetchone()
-
-    if existing:
-        cursor.execute(_q("DELETE FROM spotted WHERE id = ?"), (existing[0],))
-        now_spotted = False
-    else:
+    if in_yard and spotted_at:
         cursor.execute(_q("""
             INSERT INTO spotted (user_id, vehicle_id, spotted_at) VALUES (?, ?, ?)
+            ON CONFLICT (user_id, vehicle_id) DO UPDATE SET spotted_at = excluded.spotted_at
         """), (user_id, vehicle_id, spotted_at))
-        now_spotted = True
+    elif in_yard:
+        cursor.execute(_q("DELETE FROM spotted WHERE user_id = ? AND vehicle_id = ?"), (user_id, vehicle_id))
 
     conn.commit()
     conn.close()
 
-    return now_spotted
+    return in_yard
 
 
 def delete_expired_spotted(cutoff):

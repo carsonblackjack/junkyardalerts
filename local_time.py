@@ -11,3 +11,8 @@ except ZoneInfoNotFoundError:  # no time zone data on this machine
 
 def today():
     return datetime.now(LOCAL_TIME).date()
+
+
+def local_day(timestamp):
+    """The day a saved timestamp fell on here: "2026-12-28"."""
+    return datetime.fromisoformat(timestamp).astimezone(LOCAL_TIME).date().isoformat()

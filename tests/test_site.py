@@ -327,6 +327,48 @@ class YardPictureTests(SiteTest):
         self.assertTrue('data-lit="pickup 1"' in signup)
 
 
+class WalkListTests(SiteTest):
+    def walk(self, browser, yard="boise"):
+        """[(row, car, checked off?), ...] as the page lists them."""
+        html = browser.get(f"/walk/{yard}").text
+        stops = re.findall(r'<li class="stop">.*?</small>(.*?)</span>(.*?)</ul>', html, re.DOTALL)
+        return [
+            (row, re.sub(r"<.*?>", "", name), " checked" in box)
+            for row, cars in stops for box, name in re.findall(r"(<input .*?>)\s*<b>(.*?)</b>", cars)
+        ]
+
+    def setUp(self):
+        super().setUp()
+        db.save_vehicles(BOISE, [
+            car("2004 SUBARU OUTBACK", row="112"), car("2006 SUBARU OUTBACK", row="9"), car("2014 FORD F-150", row="9"),
+            car("2005 SUBARU OUTBACK", row=""), car("1998 HONDA CIVIC", row="3"), car("1999 SUBARU OUTBACK", row="20"),
+        ], "2026-12-28")
+        db.save_vehicles(NAMPA, [car("2005 SUBARU OUTBACK", row="7")], "2026-12-28")
+        self.browser = self.sign_up()
+        self.browser.post("/watchlist/add", data={"make": "SUBARU", "model": "OUTBACK", "year_from": "2003", "year_to": "2007"})
+        self.browser.post("/watchlist/add", data={"make": "FORD", "model": ""})
+
+    def test_your_cars_in_the_order_you_walk(self):
+        self.assertEqual(self.walk(self.browser), [
+            ("9", "2014 Ford F-150", False), ("9", "2006 Subaru Outback", False),
+            ("112", "2004 Subaru Outback", False), ("?", "2005 Subaru Outback", False),
+        ])
+        self.assertEqual(self.walk(self.browser, "nampa"), [("7", "2005 Subaru Outback", False)])
+        self.assertEqual(self.browser.get("/walk/atlantis").status_code, 404)
+        yards = re.findall(r'href="/walk/([\w-]+)".*?class="walk-count"><b>(\d+)', self.browser.get("/walk").text, re.DOTALL)
+        self.assertEqual(yards, [("boise", "4"), ("nampa", "1")])
+
+    def test_checking_one_off_can_be_sent_twice(self):
+        truck = next(vehicle[0] for vehicle in db.get_explore_vehicles(self.user_id(), "", make="FORD"))
+        for on, checked in (("1", True), ("1", True), ("", False), ("", False), ("1", True)):
+            self.assertEqual(self.browser.post(f"/spotted/{truck}", data={"on": on}).json["spotted"], checked)
+            self.assertEqual(self.walk(self.browser)[0], ("9", "2014 Ford F-150", checked))
+        # Nobody else sees your checks.
+        riley = self.sign_up("riley@example.com")
+        riley.post("/watchlist/add", data={"make": "FORD", "model": ""})
+        self.assertEqual(self.walk(riley), [("9", "2014 Ford F-150", False)])
+
+
 class AccountTests(SiteTest):
     def test_signing_up_works_while_email_is_down(self):
         self.failing = {"*"}
@@ -411,7 +453,7 @@ class AccountTests(SiteTest):
 
     def test_checking_off_a_car_that_has_left(self):
         browser = self.sign_up()
-        self.assertEqual(browser.post("/spotted/toggle/12345").status_code, 404)
+        self.assertEqual(browser.post("/spotted/12345", data={"on": "1"}).status_code, 404)
 
 
 if __name__ == "__main__":

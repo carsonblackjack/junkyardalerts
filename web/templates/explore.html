@@ -18,7 +18,7 @@
   <header class="page-head">
     <div>
       <h1>Explore</h1>
-      <p class="lede">Standing in a yard? Pick it, sort by row, and check off the cars you’ve seen.<span class="big-only"> Checks clear themselves after 60 days.</span></p>
+      <p class="lede">Every car in every yard. Going for the ones you’re watching? <a href="{{ url_for('routes.walk_yards') }}">Use your walk list</a>.</p>
     </div>
   </header>
 
@@ -68,7 +68,7 @@
     </div>
   </div>
 
-  <div class="results" id="results" data-swap>
+  <div class="results" id="results" data-swap data-checks="{{ session.user_id }}" data-made="{{ made }}">
     {% if finds %}
     <ul class="finds">
       {% for car in finds %}
