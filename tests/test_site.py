@@ -7,6 +7,7 @@ They use a throwaway database and never go online."""
 import os
 import re
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -23,7 +24,7 @@ import database.database as db
 import weekly_digest
 from notifications.emails import render_outreach_html
 from scrape_job import run_scrape
-from web import create_app, routes
+from web import create_app, routes, summary
 
 BOISE, NAMPA = "Jalopy Jungle Boise", "Jalopy Jungle Nampa"
 
@@ -197,7 +198,7 @@ class AlertTests(SiteTest):
     def test_every_car_is_listed(self):
         browser = self.sign_up()
         browser.post("/watchlist/add", data={"make": "SUBARU"})
-        self.turn_on(browser, "watchlist_matches", "recently_found", "daily_summary", summary_lists_cars="on")
+        self.turn_on(browser, "watchlist_matches", "recently_found", "daily_summary", summary_car_list="on")
         self.check(
             send_summary=True, boise=FakeYard(cars=[car(f"2004 SUBARU MODEL{number}") for number in range(60)]),
             nampa=FakeYard(cars=[car(f"1999 HONDA MODEL{number}", row=str(number)) for number in range(60)]),
@@ -257,19 +258,25 @@ class AlertTests(SiteTest):
         self.assertIn("We checked 1 car this morning.", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), ["1 new car since yesterday"])
 
-    def test_the_daily_summary_lists_the_cars_only_if_asked(self):
+    def test_the_daily_summary_lists_the_cars_unless_they_turn_it_off(self):
         browser = self.sign_up()
         cars = {"boise": FakeYard("2004 SUBARU OUTBACK"), "nampa": FakeYard("1999 HONDA CIVIC", "2001 FORD F-150")}
-        for setting, listed in (({}, False), ({"summary_lists_cars": "on"}, True), ({}, False)):
-            # The summary covers every yard, whichever ones they picked.
-            self.turn_on(browser, "daily_summary", preferred_yards=NAMPA, **setting)
-            self.assertEqual("checked" in browser.get("/settings").text.split('name="summary_lists_cars"')[1][:10], listed)
+        for setting, listed in ((None, True), ({}, False), ({"summary_car_list": "on"}, True)):
+            if setting is None:  # someone from before there was a list, who's never touched it
+                conn = db.get_connection()
+                conn.cursor().execute("ALTER TABLE users DROP COLUMN summary_car_list")
+                conn.cursor().execute("UPDATE users SET notify_daily_summary = 1")
+                conn.commit()
+                conn.close()
+                db.initialize_database()
+            else:  # the summary covers every yard, whichever ones they picked
+                self.turn_on(browser, "daily_summary", preferred_yards=NAMPA, **setting)
+            self.assertEqual("checked" in browser.get("/settings").text.split('name="summary_car_list"')[1][:10], listed)
             self.check(send_summary=True, **cars)
             email, = (email for email in self.emails if email["to"] == "dana@example.com")
             self.assertEqual(self.sent_to("dana@example.com"), ["3 new cars since yesterday"])
             for name in ("2004 Subaru Outback", "1999 Honda Civic", "2001 Ford F-150"):
                 self.assertEqual((name in email["html"], name in email["text"]), (listed, listed))
-            self.assertEqual("Turn that on in Settings" in email["html"], not listed)
 
     def test_the_weekly_email_knows_who_visited(self):
         browser = self.sign_up()
@@ -287,6 +294,70 @@ class AlertTests(SiteTest):
         weekly_digest.send_weekly_digest()
         self.assertEqual(self.sent_to("dana@example.com"), ["How's YardWatch working for you?"])
         self.assertEqual(self.sent_to("riley@example.com"), ["We're still watching for your cars"])
+
+
+class SendSummaryTests(SiteTest):
+    """The box on the admin page that sends the daily summary by hand."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self.sign_up("owner@example.com")
+        with mock.patch.dict(os.environ, OWNER_EMAIL="owner@example.com"):
+            db.initialize_database()
+        self.turn_on(self.sign_up(), "daily_summary", summary_car_list="on")
+        self.sign_up("riley@example.com")  # never turned it on
+        self.check(boise=FakeYard("2004 SUBARU OUTBACK"), nampa=FakeYard("1999 HONDA CIVIC"))
+        self.emails.clear()
+        for patch in (mock.patch.object(summary, "_lock", threading.Lock()), mock.patch.object(summary, "_last", {})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        # The background send waits here until a test runs it.
+        patch = mock.patch("web.summary.threading.Thread")
+        self.thread = patch.start()
+        self.addCleanup(patch.stop)
+
+    def press(self, to, last="", browser=None):
+        return (browser or self.owner).post("/admin/summary", data={"to": to, "last": last}, follow_redirects=True).text
+
+    def finish(self):
+        self.thread.call_args.kwargs["target"]()
+
+    def test_to_the_owner_alone(self):
+        self.assertIn("On its way to owner@example.com.", self.press("me"))  # even with their own summary off
+        [email] = self.emails
+        self.assertEqual((email["to"], email["subject"]), ("owner@example.com", "2 new cars since yesterday"))
+        self.assertIn("We checked 2 cars today.", email["text"])
+        self.assertIn("1999 Honda Civic", email["html"])
+        self.assertNotIn("On its way", self.owner.get("/admin").text)
+        self.failing = {"*"}
+        self.assertIn("That didn’t send.", self.press("me"))
+
+    def test_to_everyone_who_has_it_on(self):
+        self.assertIn("Sending it to 1 person now.", self.press("everyone"))
+        self.press("everyone")  # while it's going out
+        self.finish()
+        self.press("everyone")  # from a page that hasn't heard that it went
+        self.assertEqual(self.thread.call_count, 1)
+        [email] = self.emails
+        self.assertEqual(email["to"], "dana@example.com")
+        self.assertIn("2004 Subaru Outback", email["html"])
+
+        page = self.owner.get("/admin").text
+        self.assertIn("Sent to 1 person just now.", page)
+        self.failing = {"*"}
+        self.press("everyone", last=re.search(r'name="last" value="(.+?)"', page)[1])  # on purpose
+        self.finish()
+        self.assertEqual(self.thread.call_count, 2)
+        self.assertIn("It didn’t go out just now.", self.owner.get("/admin").text)
+
+    def test_nobody_else_can_send_it(self):
+        admin = self.log_in("riley@example.com")
+        db.set_admin_status(self.user_id("riley@example.com"), True)
+        for browser in (admin, self.log_in(), self.app.test_client()):
+            for to in ("me", "everyone"):
+                self.press(to, browser=browser)
+        self.assertEqual((self.emails, self.thread.call_count), ([], 0))
+        self.assertNotIn('id="summary"', admin.get("/admin").text)
 
 
 class SearchTests(SiteTest):

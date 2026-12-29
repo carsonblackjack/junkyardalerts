@@ -30,6 +30,8 @@
 </ul>
 {% endmacro %}
 
+{% macro note(kind, words) %}<div class="flash {{ kind }}">{{ icon("check" if kind == "success" else "alert") }}<span>{{ words }}</span></div>{% endmacro %}
+
 {% block content %}
 {% set behind = yards|selectattr("stale")|list %}
 <div class="wrap page admin">
@@ -70,24 +72,49 @@
     </section>
 
     {% if viewer_is_super_admin %}
-    <section class="box">
-      <h2>Resync</h2>
-      {% if resync_running %}
-      <p>Checking {{ resync_scope }} now. {{ resync_started_by }} started it {{ resync_started_at|relative_time }}, and the report goes to their email when it’s done.</p>
-      {% else %}
-      <p>Checks a yard right now, saves anything new, and sends people their alerts. One yard takes a few minutes, all of them 10 or more, so the report comes by email.</p>
-      <form method="post" action="{{ url_for('routes.admin_resync') }}" data-ask="Start a resync?" data-ask-text="People will get alert emails for anything new." data-ask-yes="Start it">
-        <div class="field">
-          <label for="resync-yard">Yard</label>
-          <select id="resync-yard" name="yard">
-            <option value="">All yards</option>
-            {% for yard in resync_yard_names %}<option value="{{ yard }}">{{ yard }}</option>{% endfor %}
-          </select>
-        </div>
-        <button class="btn wide" type="submit">Resync now</button>
-      </form>
-      {% endif %}
-    </section>
+    <div class="boxes">
+      <section class="box" id="summary" aria-live="polite"{{ " data-working" if summary.sending }}>
+        {% set people = count_of(summary.people, "person") %}
+        <h2>Daily summary</h2>
+        {% if summary.sending %}
+        <p>Sending it to {{ people }} now. This takes a minute or so.</p>
+        {% else %}
+        <p>Every car that’s come in since yesterday, by yard and row. {{ people }} {{ "gets" if summary.people == 1 else "get" }} it each morning, and you can send it again here.</p>
+        {% if summary_to_me %}
+        {{ note("success", "On its way to " ~ session.user_email ~ ".") if summary_to_me == "sent" else note("error", "That didn’t send. Try again in a minute.") }}
+        {% elif summary.last %}
+        {% set when = summary.last.at|relative_time %}
+        {% if not summary.last.sent %}{{ note("error", "It didn’t go out " ~ when ~ ". Try again in a minute.") }}
+        {% elif summary.last.failed %}{{ note("error", "Sent to " ~ count_of(summary.last.sent, "person") ~ " " ~ when ~ ". It didn’t reach " ~ summary.last.failed ~ " more.") }}
+        {% else %}{{ note("success", "Sent to " ~ count_of(summary.last.sent, "person") ~ " " ~ when ~ ".") }}{% endif %}
+        {% endif %}
+        <form method="post" action="{{ url_for('routes.admin_summary') }}">
+          <input type="hidden" name="last" value="{{ summary.last.at }}">
+          <button class="btn wide" type="submit" name="to" value="me" data-busy="Sending…">Send it to me</button>
+          <button class="btn wide" type="submit" name="to" value="everyone" data-ask="Send it to {{ people }}{{ " again" if summary.last.sent }}?" data-ask-text="Everyone who has the daily summary on gets it right away. There’s no taking it back." data-ask-yes="Send it"{{ " disabled" if not summary.people }}>Send it to {{ "all " if summary.people > 1 }}{{ people }}</button>
+        </form>
+        {% endif %}
+      </section>
+
+      <section class="box">
+        <h2>Resync</h2>
+        {% if resync_running %}
+        <p>Checking {{ resync_scope }} now. {{ resync_started_by }} started it {{ resync_started_at|relative_time }}, and the report goes to their email when it’s done.</p>
+        {% else %}
+        <p>Checks a yard right now, saves anything new, and sends people their alerts. One yard takes a few minutes, all of them 10 or more, so the report comes by email.</p>
+        <form method="post" action="{{ url_for('routes.admin_resync') }}" data-ask="Start a resync?" data-ask-text="People will get alert emails for anything new." data-ask-yes="Start it">
+          <div class="field">
+            <label for="resync-yard">Yard</label>
+            <select id="resync-yard" name="yard">
+              <option value="">All yards</option>
+              {% for yard in resync_yard_names %}<option value="{{ yard }}">{{ yard }}</option>{% endfor %}
+            </select>
+          </div>
+          <button class="btn wide" type="submit">Resync now</button>
+        </form>
+        {% endif %}
+      </section>
+    </div>
     {% endif %}
   </div>
 

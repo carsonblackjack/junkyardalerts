@@ -187,22 +187,29 @@ def send_alerts():
     return sent, failed
 
 
-def send_daily_summary(listed):
+def send_daily_summary(listed=None, only=None):
     """The once-a-day email about the yards as a whole, with every new car in
-    it for people who want them listed. Returns (sent, failed)."""
+    it unless they've turned the list off. listed is how many cars this
+    morning's check saw, or None when the owner sends it later in the day.
+    only is one user's id, to send it to just them. Returns (sent, failed)."""
     counts_by_yard = get_inventory_counts_by_yard()
+    if listed is None:
+        checked = f"We checked {count_of(sum(count for _, count in counts_by_yard), 'car')} today."
+    else:
+        checked = f"We checked {count_of(listed, 'car')} this morning."
     found = get_vehicles_found_since(str(today() - timedelta(days=1)))
     title = f"{count_of(len(found), 'new car')} since yesterday" if found else "No new cars since yesterday"
-    body = f"{title}. We checked {count_of(listed, 'car')} this morning.\n\n" + "\n".join(f"{yard}: {count:,}" for yard, count in sorted(counts_by_yard))
+    body = f"{title}. {checked}\n\n" + "\n".join(f"{yard}: {count:,}" for yard, count in sorted(counts_by_yard))
 
     results = []
     for user in get_users_for_notifications():
-        if not user["notify_daily_summary"]:
+        gets_it = user["id"] == only if only else user["notify_daily_summary"]
+        if not gets_it:
             continue
-        new = mark_mine(found, user["id"]) if user["summary_lists_cars"] else None
+        new = mark_mine(found, user["id"]) if user["summary_car_list"] else []
         results.append(try_email(
             user["email"], title, f"{body}\n\n{cars_text(new)}" if new else body, unsubscribe_link(user["unsubscribe_token"]),
-            html_body=render_daily_summary_html(counts_by_yard, title, listed, new),
+            html_body=render_daily_summary_html(counts_by_yard, title, checked, new),
         ))
     return results.count(True), results.count(False)
 

@@ -84,6 +84,21 @@
     box.showModal();
   }, true);
 
+  /* ---- A box marked data-working looks again every few seconds, until
+     what it's waiting for is done ---- */
+  (function lookAgain() {
+    var box = document.querySelector('[data-working]');
+    if (box) setTimeout(function () {
+      fetch(location.pathname).then(function (response) { return response.text(); }).then(function (page) {
+        var now = new DOMParser().parseFromString(page, 'text/html').getElementById(box.id);
+        if (!now) return;
+        box.replaceChildren.apply(box, now.childNodes);   // the box itself stays, so the page doesn't jump
+        box.toggleAttribute('data-working', now.hasAttribute('data-working'));
+        lookAgain();
+      }).catch(lookAgain);
+    }, 3000);
+  })();
+
   /* ---- Copy and share buttons ---- */
   document.querySelectorAll('[data-copy]').forEach(function (button) {
     var label = button.querySelector('span'), name = label.textContent, timer;

@@ -247,22 +247,17 @@ def _yard_counts(counts):
 <td class="t1 line" align="right" style="padding:11px 0; border-top:1px solid {GRAY}; font-family:{DISPLAY}; font-size:26px; line-height:1; font-weight:800; color:{TEXT};">{count:,}</td></tr>""" for yard, count in counts))
 
 
-def render_daily_summary_html(counts_by_yard, title, listed, new=None):
-    """Once a day: how many cars came in, and how many each yard has. new is
-    all of them, for people who have "List the new cars" on, or None."""
-    checked = f"We checked {count_of(listed, 'car')} this morning. Here’s how many each yard has."
-    body, below_button = _text(checked) + _yard_counts(sorted(counts_by_yard)), ""
+def render_daily_summary_html(counts_by_yard, title, checked, new):
+    """Once a day: how many cars came in, how many each yard has, and then
+    all the new ones, unless they've turned that list off."""
+    intro = f"{checked} Here’s how many each yard has."
+    body = _text(intro) + _yard_counts(sorted(counts_by_yard))
     if new:
         body += _text("And here’s the new one." if len(new) == 1 else "And here are the new ones.", above=30)
         body += _long_list(sorted(new, key=_walking_order), above=0)
-    elif new is None:
-        below_button = _text(
-            f'Want every new car listed right here? <a class="t3" href="{WEBSITE_URL}/settings#emails" style="color:{TEXT_3};">Turn that on in Settings</a>.',
-            size=15, color=TEXT_3, shade="t3",
-        )
     return _email(
-        f"{title}.", body, ("Browse the yards", f"{WEBSITE_URL}/explore"), below_button=below_button,
-        lit=_models(new or []), preview=_new_by_yard(new) if new else checked, why=_because("Daily summary"),
+        f"{title}.", body, ("Browse the yards", f"{WEBSITE_URL}/explore"),
+        lit=_models(new), preview=_new_by_yard(new) if new else intro, why=_because("Daily summary"),
     )
 
 
