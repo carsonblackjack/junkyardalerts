@@ -23,7 +23,7 @@ import car_shapes
 import database.database as db
 import weekly_digest
 from notifications.emails import render_outreach_html
-from scrape_job import run_scrape
+from scrape_job import run_scrape, send_daily_summary
 from web import create_app, routes, summary
 
 BOISE, NAMPA = "Jalopy Jungle Boise", "Jalopy Jungle Nampa"
@@ -257,6 +257,40 @@ class AlertTests(SiteTest):
         self.check(send_summary=True, boise=FakeYard("2004 SUBARU OUTBACK"))
         self.assertIn("We checked 1 car this morning.", self.emails[0]["text"])
         self.assertEqual(self.sent_to("dana@example.com"), ["1 new car since yesterday"])
+
+    def test_the_daily_summary_never_repeats_yesterdays_cars(self):
+        self.turn_on(self.sign_up(), "daily_summary", summary_car_list="on")
+        names, sent = [], []
+        monday = db.today()
+
+        def check(day, *new, by_hand=False, **settings):
+            names.extend(new)
+            date = monday + timedelta(days=day)
+            with mock.patch("scrape_job.today", lambda: date):
+                if by_hand:
+                    send_daily_summary(**settings)
+                else:
+                    self.check(boise=FakeYard(*names), **settings)
+            sent[:] = [set(re.findall(r"MODEL\d", email["text"])) for email in self.emails if email["to"] == "dana@example.com"]
+            self.emails.clear()
+
+        check(0, "2004 SUBARU MODEL1", send_summary=True)
+        self.assertEqual(sent, [{"MODEL1"}])
+        check(0, "2004 SUBARU MODEL2")                       # Monday afternoon, after the summary
+        check(1, "2004 SUBARU MODEL3", send_summary=True)
+        self.assertEqual(sent, [{"MODEL2", "MODEL3"}])
+        check(1, by_hand=True)                               # sent again on Tuesday, it's the same list
+        self.assertEqual(sent, [{"MODEL2", "MODEL3"}])
+        check(1, "2004 SUBARU MODEL4")
+        check(1, by_hand=True, only=self.user_id())          # a copy for one person doesn't count
+        self.assertEqual(sent, [{"MODEL2", "MODEL3", "MODEL4"}])
+        self.failing = {"*"}
+        check(2, "2004 SUBARU MODEL5", send_summary=True)    # Wednesday's reaches nobody
+        self.failing = set()
+        check(3, send_summary=True)
+        self.assertEqual(sent, [{"MODEL4", "MODEL5"}])
+        check(4, send_summary=True)
+        self.assertEqual(sent, [set()])
 
     def test_the_daily_summary_lists_the_cars_unless_they_turn_it_off(self):
         browser = self.sign_up()
