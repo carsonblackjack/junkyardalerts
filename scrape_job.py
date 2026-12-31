@@ -9,11 +9,12 @@ from database.database import (
     SPOTTED_EXPIRY_DAYS,
     delete_expired_spotted,
     get_inventory_counts_by_yard,
+    get_summary_start,
     get_users_for_notifications,
-    get_vehicles_found_since,
     get_vehicles_since,
     get_watchlist,
     initialize_database,
+    log_summary,
     move_alert_marker,
     reconcile_yard,
     save_vehicles,
@@ -188,16 +189,19 @@ def send_alerts():
 
 
 def send_daily_summary(listed=None, only=None):
-    """The once-a-day email about the yards as a whole, with every new car in
-    it unless they've turned the list off. listed is how many cars this
-    morning's check saw, or None when the owner sends it later in the day.
-    only is one user's id, to send it to just them. Returns (sent, failed)."""
+    """The once-a-day email about the yards as a whole, with every car that's
+    new since the day before's summary, unless they've turned the list off.
+    listed is how many cars this morning's check saw, or None when the owner
+    sends it later in the day. only is one user's id, to send it to just them.
+    Returns (sent, failed)."""
     counts_by_yard = get_inventory_counts_by_yard()
     if listed is None:
         checked = f"We checked {count_of(sum(count for _, count in counts_by_yard), 'car')} today."
     else:
         checked = f"We checked {count_of(listed, 'car')} this morning."
-    found = get_vehicles_found_since(str(today() - timedelta(days=1)))
+    day = str(today())
+    start = get_summary_start(day)
+    found = get_vehicles_since(start)
     title = f"{count_of(len(found), 'new car')} since yesterday" if found else "No new cars since yesterday"
     body = f"{title}. {checked}\n\n" + "\n".join(f"{yard}: {count:,}" for yard, count in sorted(counts_by_yard))
 
@@ -211,7 +215,12 @@ def send_daily_summary(listed=None, only=None):
             user["email"], title, f"{body}\n\n{cars_text(new)}" if new else body, unsubscribe_link(user["unsubscribe_token"]),
             html_body=render_daily_summary_html(counts_by_yard, title, checked, new),
         ))
-    return results.count(True), results.count(False)
+    sent, failed = results.count(True), results.count(False)
+
+    # If it reached nobody, tomorrow's covers these cars too.
+    if not only and (sent or not failed):
+        log_summary(day, max((vehicle["id"] for vehicle in found), default=start))
+    return sent, failed
 
 
 def run_scrape(send_summary=False, yards=None):

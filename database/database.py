@@ -3,9 +3,11 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from werkzeug.security import generate_password_hash
+
+from local_time import today
 
 DB_NAME = "inventory.db"
 
@@ -242,6 +244,20 @@ def initialize_database():
     # reconcile_yard() uses it to notice when a check looks suspiciously small.
     _add_column(cursor, "yard_sync", "live_count", "INTEGER")
 
+    # The newest vehicle each day's summary covered, so the next day's can
+    # start right after it. It starts from the vehicles already here.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS summary_log (
+            day TEXT PRIMARY KEY,
+            sent_through INTEGER NOT NULL
+        )
+    """)
+    cursor.execute(_q(f"""
+        INSERT INTO summary_log (day, sent_through)
+        SELECT ?, ({NEWEST_VEHICLE}) WHERE NOT EXISTS (SELECT 1 FROM summary_log)
+        ON CONFLICT DO NOTHING
+    """), (str(today() - timedelta(days=1)),))
+
     cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS search_log (
             {id_column},
@@ -376,9 +392,34 @@ def get_vehicles_since(vehicle_id):
     return _get_vehicles("id > ?", vehicle_id)
 
 
-def get_vehicles_found_since(day):
-    """The same, for everything found on or after this date (YYYY-MM-DD)."""
-    return _get_vehicles("date_found >= ?", day)
+def get_summary_start(day):
+    """Where this day's summary (YYYY-MM-DD) picks up: the newest vehicle the
+    last summary from an earlier day covered. One sent again later the same
+    day starts from the same place, so it still has the morning's cars."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("SELECT sent_through FROM summary_log WHERE day < ? ORDER BY day DESC LIMIT 1"), (day,))
+    row = cursor.fetchone()
+
+    conn.close()
+
+    return row[0] if row else 0
+
+
+def log_summary(day, sent_through):
+    """Remember the newest vehicle this day's summary covered."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(_q("""
+        INSERT INTO summary_log (day, sent_through) VALUES (?, ?)
+        ON CONFLICT (day) DO UPDATE SET sent_through = excluded.sent_through
+        WHERE excluded.sent_through > summary_log.sent_through
+    """), (day, sent_through))
+
+    conn.commit()
+    conn.close()
 
 
 def _get_vehicles(where, value):
